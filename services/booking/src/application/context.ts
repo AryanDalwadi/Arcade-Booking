@@ -14,6 +14,7 @@ import {
   paymentCompletedEventSchema,
   paymentFailedEventSchema,
 } from '@arcade/contracts';
+import { log } from '@arcade/observability';
 import { readAuthContext, requireAuth } from '@arcade/service-auth';
 import { Postgres } from '../adapters/postgres';
 import { RedisAdapter } from '../adapters/redis';
@@ -33,7 +34,7 @@ export async function handleBookingEvent(db: Postgres, event: unknown): Promise<
        SET payment_status=$2,
            status=CASE
              WHEN $2='FAILED' THEN 'PAYMENT_FAILED'
-             WHEN status IN ('PAYMENT_FAILED', 'CANCELLED') THEN status
+             WHEN status IN ('PAYMENT_FAILED', 'CANCELLED', 'EXPIRED') THEN status
              ELSE 'CONFIRMED'
            END
        WHERE id=$1`,
@@ -71,15 +72,29 @@ export async function handleBookingEvent(db: Postgres, event: unknown): Promise<
   }
 }
 
-const activeHoldSql = `status NOT IN ('CANCELLED', 'PAYMENT_FAILED')
-  AND (status <> 'PENDING_PAYMENT' OR COALESCE(hold_expires_at, created_at + interval '10 minutes') > now())`;
+const activeHoldSql = `status NOT IN ('CANCELLED', 'PAYMENT_FAILED', 'EXPIRED')
+  AND (
+    status <> 'PENDING_PAYMENT'
+    OR COALESCE(GREATEST(hold_expires_at, payment_deadline_at), created_at + interval '10 minutes') > now()
+  )`;
 
 export async function expireHeldBookings(db: Postgres): Promise<number> {
   const expired = await db.query(
-    `UPDATE bookings
-     SET status='PAYMENT_FAILED', payment_status='FAILED'
-     WHERE status='PENDING_PAYMENT'
-       AND COALESCE(hold_expires_at, created_at + interval '10 minutes') <= now()`,
+    `WITH due AS (
+       UPDATE bookings
+       SET status='EXPIRED',
+           expired_reason=CASE
+             WHEN payment_deadline_at IS NOT NULL AND payment_deadline_at <= now() THEN 'PAYMENT_GRACE_TIMEOUT'
+             ELSE 'HOLD_TIMEOUT'
+           END,
+           payment_status=CASE WHEN payment_status='COMPLETED' THEN payment_status ELSE 'FAILED' END
+       WHERE status='PENDING_PAYMENT'
+         AND COALESCE(GREATEST(hold_expires_at, payment_deadline_at), created_at + interval '10 minutes') <= now()
+       RETURNING id, expired_reason
+     )
+     INSERT INTO booking_status_history(booking_id, from_status, to_status, reason, actor_role)
+     SELECT id, 'PENDING_PAYMENT', 'EXPIRED', expired_reason, 'SYSTEM' FROM due
+     RETURNING booking_id`,
   );
   await db.query(`DELETE FROM party_holds WHERE booking_id IS NULL AND expires_at <= now()`);
   return expired.rowCount ?? 0;
@@ -334,6 +349,18 @@ export function bookingRoutes(
   router.post('/party-holds/:id/claim', requireAuth, async (req, res) => {
     await claimPartyHold(req, res);
   });
+  router.post('/bookings/:id/payment-window', requireAuth, async (req, res) => {
+    await openPaymentWindow(req, res);
+  });
+  router.get('/bookings/:id/history', requireAuth, async (req, res) => {
+    await bookingHistory(req, res);
+  });
+  router.post('/bookings/:id/check-in', requireAuth, async (req, res) => {
+    await markSession(req, res, 'check-in');
+  });
+  router.post('/bookings/:id/complete', requireAuth, async (req, res) => {
+    await markSession(req, res, 'complete');
+  });
   return router;
 
   async function bookParty(req: Request, res: Response) {
@@ -419,6 +446,8 @@ export function bookingRoutes(
       success: true,
       data: { id: hold.id, token, expiresAt: new Date(hold.expires_at).toISOString() },
     });
+    await recordStatus(db, { holdId: hold.id, toStatus: 'HELD', reason: 'SLOT_HELD' });
+    log('info', 'booking.hold.created', { service: 'booking', holdId: hold.id, venueId: quoted.venueId });
   }
 
   async function releasePartyHold(req: Request, res: Response) {
@@ -491,6 +520,13 @@ export function bookingRoutes(
         return row;
       });
       res.status(201).json({ success: true, data: { id: booking.id, holdExpiresAt: booking.hold_expires_at } });
+      await recordStatus(db, {
+        bookingId: String(booking.id),
+        toStatus: 'PENDING_PAYMENT',
+        fromStatus: 'HELD',
+        reason: 'HOLD_CLAIMED',
+        actorId: auth.subject,
+      });
     } catch (error) {
       if (error instanceof HoldExpired) {
         res.status(409).json({ success: false, message: 'This reservation time ran out. Choose the time again.', code: 'HOLD_EXPIRED' });
@@ -506,6 +542,120 @@ export function bookingRoutes(
       }
       throw error;
     }
+  }
+
+  async function openPaymentWindow(req: Request, res: Response) {
+    const auth = readAuthContext(req)!;
+    const id = z.uuid().safeParse(req.params.id);
+    if (!id.success) {
+      res.status(400).json({ success: false, message: 'That booking was not found', code: 'VALIDATION_ERROR' });
+      return;
+    }
+    const minutes = await graceMinutes(parties);
+    const found = await db.query('SELECT * FROM bookings WHERE id=$1', [id.data]);
+    const row = found.rows[0] as Record<string, unknown> | undefined;
+    if (!row) {
+      res.status(404).json({ success: false, message: 'Booking not found', code: 'BOOKING_NOT_FOUND' });
+      return;
+    }
+    const staff = auth.roles.has('ADMIN') || auth.roles.has('STAFF');
+    if (!staff && row.user_id !== auth.subject) {
+      res.status(403).json({ success: false, message: 'You can only pay for your own booking', code: 'BOOKING_FORBIDDEN' });
+      return;
+    }
+    if (row.payment_deadline_at) {
+      res.json({ success: true, data: { id: row.id, paymentDeadlineAt: row.payment_deadline_at } });
+      return;
+    }
+    const updated = await db.query(
+      `UPDATE bookings
+       SET payment_deadline_at = now() + make_interval(mins => $2::integer)
+       WHERE id=$1
+         AND status='PENDING_PAYMENT'
+         AND COALESCE(hold_expires_at, created_at + interval '10 minutes') > now()
+       RETURNING id, payment_deadline_at`,
+      [id.data, minutes],
+    );
+    const next = updated.rows[0] as { id: string; payment_deadline_at: Date | string } | undefined;
+    if (!next) {
+      res.status(409).json({ success: false, message: 'This reservation time ran out. Choose the time again.', code: 'HOLD_EXPIRED' });
+      return;
+    }
+    await recordStatus(db, {
+      bookingId: next.id,
+      fromStatus: 'PENDING_PAYMENT',
+      toStatus: 'PAYMENT_PENDING',
+      reason: 'CHECKOUT_STARTED',
+      actorId: auth.subject,
+    });
+    log('info', 'booking.payment_window.opened', { service: 'booking', bookingId: next.id });
+    res.json({ success: true, data: { id: next.id, paymentDeadlineAt: next.payment_deadline_at } });
+  }
+
+  async function bookingHistory(req: Request, res: Response) {
+    const auth = readAuthContext(req)!;
+    const id = z.uuid().safeParse(req.params.id);
+    if (!id.success) {
+      res.status(400).json({ success: false, message: 'That booking was not found', code: 'VALIDATION_ERROR' });
+      return;
+    }
+    const found = await db.query('SELECT user_id FROM bookings WHERE id=$1', [id.data]);
+    const row = found.rows[0] as { user_id: string } | undefined;
+    if (!row) {
+      res.status(404).json({ success: false, message: 'Booking not found', code: 'BOOKING_NOT_FOUND' });
+      return;
+    }
+    const staff = auth.roles.has('ADMIN') || auth.roles.has('STAFF');
+    if (!staff && row.user_id !== auth.subject) {
+      res.status(403).json({ success: false, message: 'You can only view your own booking', code: 'BOOKING_FORBIDDEN' });
+      return;
+    }
+    const history = await db.query(
+      `SELECT id, booking_id, hold_id, from_status, to_status, reason, actor_id, actor_role, created_at
+       FROM booking_status_history WHERE booking_id=$1 ORDER BY created_at`,
+      [id.data],
+    );
+    res.json({ success: true, data: history.rows });
+  }
+
+  async function markSession(req: Request, res: Response, action: 'check-in' | 'complete') {
+    const auth = readAuthContext(req)!;
+    if (!auth.roles.has('ADMIN') && !auth.roles.has('STAFF')) {
+      res.status(403).json({ success: false, message: 'Staff only', code: 'BOOKING_FORBIDDEN' });
+      return;
+    }
+    const id = z.uuid().safeParse(req.params.id);
+    if (!id.success) {
+      res.status(400).json({ success: false, message: 'That booking was not found', code: 'VALIDATION_ERROR' });
+      return;
+    }
+    if (action === 'check-in') {
+      const updated = await db.query(
+        `UPDATE bookings SET inventory_status='RESERVED'
+         WHERE id=$1 AND status='CONFIRMED'
+         RETURNING id`,
+        [id.data],
+      );
+      if (!updated.rows[0]) {
+        res.status(409).json({ success: false, message: 'Only a confirmed booking can be checked in', code: 'BOOKING_NOT_READY' });
+        return;
+      }
+      await recordStatus(db, { bookingId: id.data, fromStatus: 'CONFIRMED', toStatus: 'CONFIRMED', reason: 'CHECKED_IN', actorId: auth.subject, actorRole: 'STAFF' });
+      await inventory.session?.(id.data, 'check-in', { subject: auth.subject, roles: 'STAFF' });
+      res.json({ success: true, data: { id: id.data, checkedIn: true } });
+      return;
+    }
+    const updated = await db.query(
+      `UPDATE bookings SET status='COMPLETED' WHERE id=$1 AND status='CONFIRMED' RETURNING id`,
+      [id.data],
+    );
+    if (!updated.rows[0]) {
+      res.status(409).json({ success: false, message: 'Only a confirmed booking can be completed', code: 'BOOKING_NOT_READY' });
+      return;
+    }
+    await recordStatus(db, { bookingId: id.data, fromStatus: 'CONFIRMED', toStatus: 'COMPLETED', reason: 'SESSION_COMPLETED', actorId: auth.subject, actorRole: 'STAFF' });
+    await inventory.session?.(id.data, 'complete', { subject: auth.subject, roles: 'STAFF' });
+    res.json({ success: true, data: { id: id.data, status: 'COMPLETED' } });
   }
 
   async function quoteParty(res: Response, input: z.infer<typeof createPartyBookingSchema>) {
@@ -638,6 +788,31 @@ async function slotBusy(
     [venueId, startIso, endIso, roomId, ignoreHoldId ?? null],
   );
   return Boolean(hold.rows[0]);
+}
+
+async function graceMinutes(parties?: PartyCatalog) {
+  if (!parties) return 10;
+  try {
+    return (await parties.rules()).paymentGraceMinutes;
+  } catch {
+    return 10;
+  }
+}
+
+async function recordStatus(db: Postgres, input: {
+  bookingId?: string;
+  holdId?: string;
+  fromStatus?: string;
+  toStatus: string;
+  reason?: string;
+  actorId?: string;
+  actorRole?: string;
+}) {
+  await db.query(
+    `INSERT INTO booking_status_history(booking_id, hold_id, from_status, to_status, reason, actor_id, actor_role)
+     VALUES($1,$2,$3,$4,$5,$6,$7)`,
+    [input.bookingId ?? null, input.holdId ?? null, input.fromStatus ?? null, input.toStatus, input.reason ?? null, input.actorId ?? null, input.actorRole ?? null],
+  );
 }
 
 async function holdMinutes(parties?: PartyCatalog) {

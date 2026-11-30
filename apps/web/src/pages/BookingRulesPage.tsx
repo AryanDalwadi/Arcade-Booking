@@ -13,6 +13,7 @@ import { useMenuAccess } from '../features/menuAccess';
 
 const empty: BookingRules = {
   holdMinutes: 10,
+  paymentGraceMinutes: 10,
   minGuests: 10,
   slotMinutes: 60,
   refundPolicy: '',
@@ -70,10 +71,14 @@ export function BookingRulesPage() {
       {status === 'failed' && !rules.refundPolicy && <ResourceMessage kind="error">{error}</ResourceMessage>}
       {status === 'ready' && (
         <form className="grid max-w-3xl gap-4" onSubmit={onSubmit(save)}>
-          <div className="grid gap-4 sm:grid-cols-3">
+          <div className="grid gap-4 sm:grid-cols-2">
             <label className={fieldClass}>
               Hold (minutes) *
               <input className={inputClass} type="number" min={1} max={120} value={rules.holdMinutes} onChange={(event) => setRules({ ...rules, holdMinutes: event.target.valueAsNumber })} required />
+            </label>
+            <label className={fieldClass}>
+              Payment grace (minutes) *
+              <input className={inputClass} type="number" min={1} max={120} value={rules.paymentGraceMinutes} onChange={(event) => setRules({ ...rules, paymentGraceMinutes: event.target.valueAsNumber })} required />
             </label>
             <label className={fieldClass}>
               Default minimum guests *

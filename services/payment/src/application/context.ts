@@ -36,6 +36,8 @@ export type PaymentRouteOptions = {
   webhookSecret?: string;
   keySecret?: string;
   publicKeyId: string;
+  allowSimulate?: boolean;
+  bookingServiceUrl?: string;
   lookupPayableBooking?: (bookingId: string, auth: AuthContext) => Promise<PayableBooking | null>;
 };
 
@@ -83,6 +85,11 @@ async function writePaymentEvent(client: PoolClient, row: PaymentRow, status: 'C
     event.eventType,
     event,
   ]);
+  await client.query(
+    `INSERT INTO payment_events(payment_id, from_status, to_status, provider_payment_id, amount_cents, reason)
+     VALUES($1,'PENDING',$2,$3,$4,$5)`,
+    [row.id, status, row.provider_reference, Number(row.amount_cents), status === 'COMPLETED' ? 'CAPTURED' : 'FAILED'],
+  );
 }
 
 export async function republishCompletedPayment(db: Postgres, row: PaymentRow): Promise<void> {
@@ -115,7 +122,7 @@ export async function finalizePayment(
 export async function expirePendingPayments(db: Postgres, holdSeconds: number): Promise<number> {
   const stale = await db.query<PaymentRow>(
     `SELECT * FROM payments
-     WHERE status='PENDING' AND created_at < now() - make_interval(secs => $1::integer)
+     WHERE status='PENDING' AND provider='SIMULATED' AND created_at < now() - make_interval(secs => $1::integer)
      ORDER BY created_at
      LIMIT 50`,
     [holdSeconds],
@@ -172,6 +179,12 @@ class HoldExpiredError extends Error {
   }
 }
 
+class SlotLostError extends Error {
+  constructor() {
+    super('This time was already taken.');
+  }
+}
+
 async function loadOrCreatePayment(
   db: Postgres,
   bookingId: string,
@@ -181,6 +194,9 @@ async function loadOrCreatePayment(
   const booking = await options.lookupPayableBooking?.(bookingId, auth);
   if (booking?.holdExpiresAt && Date.parse(booking.holdExpiresAt) <= Date.now()) {
     throw new HoldExpiredError();
+  }
+  if (booking?.status === 'EXPIRED' || booking?.status === 'CANCELLED') {
+    throw new SlotLostError();
   }
   const existing = await paymentForBooking(db, bookingId);
   if (existing) return existing;
@@ -203,6 +219,19 @@ function signaturesMatch(payload: string, signature: string, secret: string): bo
   const received = Buffer.from(signature);
   const computed = Buffer.from(expected);
   return received.length === computed.length && timingSafeEqual(received, computed);
+}
+
+async function openPaymentGrace(options: PaymentRouteOptions, bookingId: string, auth: AuthContext) {
+  if (!options.bookingServiceUrl) return;
+  await fetch(`${options.bookingServiceUrl.replace(/\/$/, '')}/v1/bookings/${bookingId}/payment-window`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'x-auth-subject': auth.subject,
+      'x-auth-roles': [...auth.roles].join(','),
+    },
+    body: '{}',
+  }).catch(() => undefined);
 }
 
 function checkoutPayload(payment: PaymentRow, options: PaymentRouteOptions, extra: { orderId: string; provider: PaymentRow['provider']; alreadyPaid?: boolean }) {
@@ -231,11 +260,19 @@ export function paymentRoutes(db: Postgres, options: PaymentRouteOptions): Route
       return res.status(401).json({ success: false, message: 'Invalid webhook signature', code: 'INVALID_WEBHOOK_SIGNATURE' });
     }
     const body = req.body as {
+      id?: string;
       event?: string;
-      payload?: { payment?: { entity?: { id?: string; order_id?: string } } };
+      payload?: { payment?: { entity?: { id?: string; order_id?: string; amount?: number } } };
     };
     const orderId = body.payload?.payment?.entity?.order_id;
     const paymentRef = body.payload?.payment?.entity?.id ?? `rzp_${randomUUID()}`;
+    const eventId = body.id || `${orderId ?? 'none'}:${body.event ?? 'unknown'}:${paymentRef}`;
+    await db.query(
+      `INSERT INTO webhook_events(provider, event_id, event_type, payload, signature_valid, processing_status)
+       VALUES('RAZORPAY',$1,$2,$3::jsonb,true,'RECEIVED')
+       ON CONFLICT (event_id) DO NOTHING`,
+      [eventId, body.event ?? 'unknown', payload],
+    );
     if (!orderId) {
       return res.status(202).json({ success: true, data: { ignored: true } });
     }
@@ -243,6 +280,22 @@ export function paymentRoutes(db: Postgres, options: PaymentRouteOptions): Route
     const row = existing.rows[0];
     if (!row) {
       return res.status(202).json({ success: true, data: { ignored: true } });
+    }
+    if (body.event === 'payment.captured' && options.lookupPayableBooking && row.user_id) {
+      const booking = await options.lookupPayableBooking(row.booking_id, {
+        subject: row.user_id,
+        roles: new Set(['ADMIN']),
+      });
+      const expired = booking?.status === 'EXPIRED'
+        || (booking?.holdExpiresAt ? Date.parse(booking.holdExpiresAt) <= Date.now() : false);
+      if (expired) {
+        await db.query(
+          `INSERT INTO refunds(payment_id, booking_id, amount_cents, currency, status, reason)
+           VALUES($1,$2,$3,$4,'REFUND_PENDING','LATE_CAPTURE')`,
+          [row.id, row.booking_id, row.amount_cents, row.currency],
+        );
+        return res.status(200).json({ success: true, data: { received: true, refund: 'REFUND_PENDING' } });
+      }
     }
     if (body.event === 'payment.captured') {
       await finalizePayment(db, row.id, 'COMPLETED', paymentRef);
@@ -261,6 +314,9 @@ export function paymentRoutes(db: Postgres, options: PaymentRouteOptions): Route
     } catch (error) {
       if (error instanceof HoldExpiredError) {
         return res.status(409).json({ success: false, message: error.message, code: 'HOLD_EXPIRED' });
+      }
+      if (error instanceof SlotLostError) {
+        return res.status(409).json({ success: false, message: error.message, code: 'SLOT_LOST' });
       }
       throw error;
     }
@@ -322,6 +378,7 @@ export function paymentRoutes(db: Postgres, options: PaymentRouteOptions): Route
         `UPDATE payments SET razorpay_order_id=$2, provider=$3 WHERE id=$1 AND razorpay_order_id IS NULL`,
         [payment.id, session.orderId, session.provider],
       );
+      await openPaymentGrace(options, payment.booking_id, auth);
       return res.status(201).json({
         success: true,
         data: checkoutPayload(payment, options, {
@@ -339,6 +396,9 @@ export function paymentRoutes(db: Postgres, options: PaymentRouteOptions): Route
   });
 
   router.post('/orders/:bookingId/simulate', requireAuth, async (req, res) => {
+    if (options.allowSimulate === false) {
+      return res.status(404).json({ success: false, message: 'Not found', code: 'NOT_FOUND' });
+    }
     const auth = readAuthContext(req)!;
     const input = simulatePaymentSchema.parse(req.body ?? {});
     const payment = await loadOrCreatePayment(db, String(req.params.bookingId), auth, options);
@@ -370,7 +430,26 @@ export function paymentRoutes(db: Postgres, options: PaymentRouteOptions): Route
     if (!secret) {
       return res.status(503).json({ success: false, message: 'Razorpay key secret is not configured', code: 'CONFIRM_UNAVAILABLE' });
     }
-    const payment = await loadOrCreatePayment(db, String(req.params.bookingId), auth, options);
+    let payment;
+    try {
+      payment = await loadOrCreatePayment(db, String(req.params.bookingId), auth, options);
+    } catch (error) {
+      if (error instanceof HoldExpiredError) {
+        return res.status(409).json({ success: false, message: error.message, code: 'HOLD_EXPIRED' });
+      }
+      if (error instanceof SlotLostError) {
+        const existing = await paymentForBooking(db, String(req.params.bookingId));
+        if (existing) {
+          await db.query(
+            `INSERT INTO refunds(payment_id, booking_id, amount_cents, currency, status, reason)
+             VALUES($1,$2,$3,$4,'REFUND_PENDING','SLOT_LOST')`,
+            [existing.id, existing.booking_id, existing.amount_cents, existing.currency],
+          );
+        }
+        return res.status(409).json({ success: false, message: error.message, code: 'SLOT_LOST' });
+      }
+      throw error;
+    }
     if (!payment) {
       return res.status(404).json({ success: false, message: 'No payable booking was found', code: 'PAYMENT_NOT_FOUND' });
     }
@@ -378,12 +457,25 @@ export function paymentRoutes(db: Postgres, options: PaymentRouteOptions): Route
     if (!staff && payment.user_id !== auth.subject) {
       return res.status(403).json({ success: false, message: 'You can only pay for your own booking', code: 'PAYMENT_FORBIDDEN' });
     }
-    if (payment.razorpay_order_id && payment.razorpay_order_id !== input.orderId) {
+    if (!payment.razorpay_order_id || payment.razorpay_order_id !== input.orderId) {
       return res.status(409).json({ success: false, message: 'Checkout order does not match this booking', code: 'ORDER_MISMATCH' });
     }
     if (!signaturesMatch(`${input.orderId}|${input.paymentId}`, input.signature, secret)) {
       return res.status(401).json({ success: false, message: 'Invalid checkout signature', code: 'INVALID_CHECKOUT_SIGNATURE' });
     }
+    if (options.gateway.findCapturedPayment) {
+      const captured = await options.gateway.findCapturedPayment(input.orderId);
+      if (!captured || captured.paymentId !== input.paymentId) {
+        return res.status(409).json({ success: false, message: 'Captured payment does not match this checkout', code: 'PAYMENT_NOT_CAPTURED' });
+      }
+      if (captured.amountCents !== undefined && captured.amountCents !== Number(payment.amount_cents)) {
+        return res.status(409).json({ success: false, message: 'Captured amount does not match the booking', code: 'AMOUNT_MISMATCH' });
+      }
+    }
+    await db.query(
+      `UPDATE payments SET razorpay_payment_id=$2, amount_verified_at=now() WHERE id=$1 AND razorpay_payment_id IS NULL`,
+      [payment.id, input.paymentId],
+    );
     const finalized = await finalizePayment(db, payment.id, 'COMPLETED', input.paymentId);
     if (!finalized) {
       return res.status(404).json({ success: false, message: 'Payment not found', code: 'PAYMENT_NOT_FOUND' });
@@ -410,6 +502,26 @@ export function paymentRoutes(db: Postgres, options: PaymentRouteOptions): Route
     const row = (await db.query<PaymentRow>('SELECT * FROM payments WHERE id=$1', [req.params.id])).rows[0];
     if (!row) return res.status(404).json({ success: false, message: 'Payment not found' });
     return res.json({ success: true, data: publicPayment(row) });
+  });
+  router.get('/payments/:id/events', requireAnyRole('ADMIN', 'STAFF'), async (req, res) => {
+    const rows = await db.query('SELECT * FROM payment_events WHERE payment_id=$1 ORDER BY created_at', [req.params.id]);
+    return res.json({ success: true, data: rows.rows });
+  });
+  router.post('/refunds', requireAnyRole('ADMIN', 'STAFF'), async (req, res) => {
+    const bookingId = String(req.body?.bookingId ?? '');
+    const amountCents = Number(req.body?.amountCents);
+    const reason = String(req.body?.reason ?? 'STAFF_REFUND');
+    if (!bookingId || !Number.isInteger(amountCents) || amountCents <= 0) {
+      return res.status(400).json({ success: false, message: 'bookingId and amountCents are required', code: 'VALIDATION_ERROR' });
+    }
+    const payment = await paymentForBooking(db, bookingId);
+    if (!payment) return res.status(404).json({ success: false, message: 'Payment not found', code: 'PAYMENT_NOT_FOUND' });
+    const created = await db.query(
+      `INSERT INTO refunds(payment_id, booking_id, amount_cents, currency, status, reason)
+       VALUES($1,$2,$3,$4,'REFUND_PENDING',$5) RETURNING *`,
+      [payment.id, bookingId, amountCents, payment.currency, reason],
+    );
+    return res.status(201).json({ success: true, data: created.rows[0] });
   });
   return router;
 }

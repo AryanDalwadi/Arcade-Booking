@@ -197,6 +197,7 @@ services:
       BOOKING_SERVICE_URL: http://booking:4103
       PAYMENT_SERVICE_URL: http://payment:4104
       NOTIFICATION_SERVICE_URL: http://notification:4105
+      INVENTORY_SERVICE_URL: http://inventory:4106
       ANALYTICS_SERVICE_URL: http://analytics:4107
       # Shared counters across gateway replicas. Redis outage fails open.
       RATE_LIMIT_STORE: redis

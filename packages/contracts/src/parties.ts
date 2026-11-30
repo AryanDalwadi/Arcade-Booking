@@ -168,6 +168,7 @@ export const partyStartClocks = ['11:00', '15:00', '19:00'] as const;
 
 export const bookingRulesSchema = z.object({
   holdMinutes: z.number().int().min(1).max(120),
+  paymentGraceMinutes: z.number().int().min(1).max(120).default(10),
   minGuests: z.number().int().min(1).max(500),
   slotMinutes: z.number().int().min(15).max(240),
   refundPolicy: z.string().trim().max(4000),

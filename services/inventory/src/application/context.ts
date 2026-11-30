@@ -142,8 +142,8 @@ export async function slotIsReserved(
 ): Promise<boolean> {
   const conflict = await db.query(
     `SELECT 1 FROM reservations WHERE machine_id=$1 AND status='RESERVED'
-     AND start_at < $2::timestamptz + ($3 || ' minutes')::interval
-     AND end_at > $2::timestamptz`,
+     AND start_at < $2::timestamptz + (($3::int + buffer_minutes) || ' minutes')::interval
+     AND end_at + (buffer_minutes || ' minutes')::interval > $2::timestamptz`,
     [machineId, startAt, durationMinutes],
   );
   return Boolean(conflict.rowCount);
@@ -163,6 +163,42 @@ export function inventoryRoutes(db: Postgres): Router {
       success: true,
       data: { machineId, startAt, durationMinutes, available },
     });
+  });
+  router.get('/machines/:machineId/calendar', async (req, res) => {
+    const date = String(req.query.date ?? '');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      return res.status(400).json({ success: false, message: 'date must be YYYY-MM-DD', code: 'VALIDATION_ERROR' });
+    }
+    const rows = await db.query(
+      `SELECT booking_id, unit_id, start_at, end_at, buffer_minutes, checked_in_at, completed_at
+       FROM reservations
+       WHERE machine_id=$1 AND status='RESERVED'
+         AND start_at < $2::date + interval '1 day'
+         AND end_at > $2::date
+       ORDER BY start_at`,
+      [req.params.machineId, date],
+    );
+    return res.json({ success: true, data: { machineId: req.params.machineId, date, busy: rows.rows } });
+  });
+  router.post('/reservations/:bookingId/check-in', requireAnyRole('ADMIN', 'STAFF'), async (req, res) => {
+    const updated = await db.query(
+      `UPDATE reservations SET checked_in_at=COALESCE(checked_in_at, now())
+       WHERE booking_id=$1 AND status='RESERVED'
+       RETURNING booking_id, checked_in_at`,
+      [req.params.bookingId],
+    );
+    if (!updated.rows[0]) return res.status(404).json({ success: false, message: 'Reservation not found', code: 'RESERVATION_NOT_FOUND' });
+    return res.json({ success: true, data: updated.rows[0] });
+  });
+  router.post('/reservations/:bookingId/complete', requireAnyRole('ADMIN', 'STAFF'), async (req, res) => {
+    const updated = await db.query(
+      `UPDATE reservations SET completed_at=COALESCE(completed_at, now())
+       WHERE booking_id=$1 AND status='RESERVED'
+       RETURNING booking_id, completed_at`,
+      [req.params.bookingId],
+    );
+    if (!updated.rows[0]) return res.status(404).json({ success: false, message: 'Reservation not found', code: 'RESERVATION_NOT_FOUND' });
+    return res.json({ success: true, data: updated.rows[0] });
   });
   router.get('/reservations', requireAnyRole('ADMIN', 'STAFF'), async (_req, res) => {
     const table = 'reservations';

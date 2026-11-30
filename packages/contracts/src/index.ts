@@ -250,7 +250,7 @@ export const slotAvailabilitySchema = z.object({
 });
 
 export const bookingStatusSchema = z.enum([
-  'PENDING_PAYMENT', 'CONFIRMED', 'PAYMENT_FAILED', 'CANCELLED',
+  'PENDING_PAYMENT', 'CONFIRMED', 'PAYMENT_FAILED', 'CANCELLED', 'EXPIRED', 'COMPLETED',
 ]);
 export const createBookingSchema = z.object({
   machineId: z.uuid(),

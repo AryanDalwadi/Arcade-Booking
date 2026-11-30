@@ -4,24 +4,25 @@
 @theme {
   --font-sans: Inter, ui-sans-serif, system-ui, sans-serif;
   --font-display: "Chakra Petch", ui-sans-serif, sans-serif;
-  --color-ink: #eef0ff;
-  --color-void: #080a14;
-  --color-void-deep: #090b19;
-  --color-mint: #55f8d2;
-  --color-mint-ink: #07110f;
-  --color-violet: #8b5cff;
-  --color-violet-deep: #191342;
-  --color-line: #282b43;
-  --color-line-strong: #373a56;
-  --color-muted: #9296ae;
-  --color-faint: #777c95;
-  --color-mist: #aeb2c7;
-  --color-panel: #111322;
-  --color-input: #0c0e1c;
-  --color-nav: #1b1d35;
+  --color-ink: #ffffff;
+  --color-void: #10101c;
+  --color-void-deep: #0c0c16;
+  --color-mint: #22d3ee;
+  --color-mint-ink: #10101c;
+  --color-violet: #8b5cf6;
+  --color-violet-deep: #2a1a4a;
+  --color-pink: #ec4899;
+  --color-line: #2e2e46;
+  --color-line-strong: #3d3d58;
+  --color-muted: #a1a1b5;
+  --color-faint: #8b8ba3;
+  --color-mist: #c4c4d4;
+  --color-panel: #1b1b2d;
+  --color-input: #141426;
+  --color-nav: #161628;
   --color-warn: #f9ba61;
-  --color-danger: #ff8298;
-  --color-danger-strong: #ff6885;
+  --color-danger: #ec4899;
+  --color-danger-strong: #f472b6;
 }
 
 @layer base {
@@ -31,7 +32,7 @@
 
   body {
     @apply m-0 min-h-screen min-w-80 bg-void font-sans text-ink antialiased;
-    background-image: radial-gradient(circle at 80% 0%, #191342 0, transparent 34%);
+    background-image: radial-gradient(circle at 80% 0%, #8b5cf62e 0, transparent 34%);
   }
 
   button,
@@ -66,6 +67,6 @@
 
   .stroke-mint {
     color: transparent;
-    -webkit-text-stroke: 1px #55f8d2;
+    -webkit-text-stroke: 1px #22d3ee;
   }
 }

@@ -36,6 +36,8 @@ const statusOptions = [
   { value: 'PENDING_PAYMENT', label: 'Pending payment' },
   { value: 'CONFIRMED', label: 'Confirmed' },
   { value: 'PAYMENT_FAILED', label: 'Payment failed' },
+  { value: 'EXPIRED', label: 'Expired' },
+  { value: 'COMPLETED', label: 'Completed' },
   { value: 'CANCELLED', label: 'Cancelled' },
 ];
 

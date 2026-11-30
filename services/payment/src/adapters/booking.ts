@@ -22,6 +22,8 @@ type BookingWire = {
   status?: string;
   holdExpiresAt?: string;
   hold_expires_at?: string;
+  paymentDeadlineAt?: string;
+  payment_deadline_at?: string;
 };
 
 export function bookingLookup(baseUrl: string) {
@@ -46,7 +48,10 @@ export function bookingLookup(baseUrl: string) {
     if (!userId || !Number.isInteger(amountCents) || amountCents <= 0 || currency.length !== 3) {
       return null;
     }
-    const expiresAt = row.holdExpiresAt || row.hold_expires_at;
+    const expiresAt = [row.holdExpiresAt, row.hold_expires_at, row.paymentDeadlineAt, row.payment_deadline_at]
+      .filter((value) => value)
+      .map((value) => new Date(String(value)).getTime())
+      .reduce((latest, value) => Math.max(latest, value), 0);
     return {
       id: String(row.id),
       userId,

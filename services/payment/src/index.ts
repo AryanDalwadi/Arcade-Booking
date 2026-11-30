@@ -9,9 +9,15 @@ import { expirePendingPayments, handleInventoryReserved, paymentRoutes } from '.
 import { bookingLookup } from './adapters/booking';
 import { RazorpayOrderGateway, SimulatedOrderGateway } from './adapters/razorpay';
 
-const orderGateway = env.RAZORPAY_KEY_ID && env.RAZORPAY_KEY_SECRET
-  ? new RazorpayOrderGateway(env.RAZORPAY_KEY_ID, env.RAZORPAY_KEY_SECRET)
+const razorpayConfigured = Boolean(env.RAZORPAY_KEY_ID && env.RAZORPAY_KEY_SECRET);
+const allowSimulated = env.ALLOW_SIMULATED_PAYMENTS === 'true';
+if (env.NODE_ENV === 'production' && !razorpayConfigured && !allowSimulated) {
+  throw new Error('Payment service refuses to boot with only the simulated gateway in production. Set Razorpay keys or ALLOW_SIMULATED_PAYMENTS=true for a local stack.');
+}
+const orderGateway = razorpayConfigured
+  ? new RazorpayOrderGateway(env.RAZORPAY_KEY_ID!, env.RAZORPAY_KEY_SECRET!)
   : new SimulatedOrderGateway();
+const allowSimulate = !razorpayConfigured && (env.NODE_ENV !== 'production' || allowSimulated);
 const publicKeyId = env.RAZORPAY_KEY_ID ?? 'rzp_test_simulated';
 const db = new Postgres(env.DATABASE_URL);
 const kafka = new KafkaAdapter(env.KAFKA_CLIENT_ID, env.KAFKA_BROKERS.split(',').map((x) => x.trim()));
@@ -63,6 +69,8 @@ const app = createHttpApp({
     keySecret: env.RAZORPAY_KEY_SECRET,
     publicKeyId,
     lookupPayableBooking: bookingLookup(env.BOOKING_SERVICE_URL),
+    allowSimulate,
+    bookingServiceUrl: env.BOOKING_SERVICE_URL,
   }),
 });
 const server = createServer(app);

@@ -19,13 +19,13 @@ export function HomePage() {
     <div className="space-y-12">
       <section className="grid gap-8 md:grid-cols-[1.4fr_1fr] md:items-end">
         <div>
-          <p className="font-display text-sm uppercase tracking-[0.25em] text-mint">Arcade booking</p>
+          <p className="font-display text-sm uppercase tracking-[0.25em] text-violet">Arcade booking</p>
           <h1 className="mt-3 font-display text-5xl leading-none md:text-7xl">Play first. Party louder.</h1>
           <p className="mt-5 max-w-xl text-lg text-muted">
             Pick a venue, grab a machine, or book a birthday package. The floor, the price, and the time come from the live catalog.
           </p>
           <div className="mt-8 flex gap-3">
-            <Link to="/book" className="rounded-full bg-mint px-5 py-3 font-semibold text-mint-ink">Book now</Link>
+            <Link to="/book" className="rounded-full bg-violet px-5 py-3 font-semibold text-white hover:brightness-110">Book now</Link>
             <Link to="/locations" className="rounded-full border border-line px-5 py-3">Find a venue</Link>
           </div>
         </div>
@@ -44,7 +44,7 @@ export function HomePage() {
       </section>
       <section className="grid gap-4 md:grid-cols-3">
         {(venues ?? []).slice(0, 3).map((venue) => (
-          <Link key={venue.id} to={`/locations/${venue.slug}`} className="rounded-3xl border border-line bg-panel p-5 hover:border-mint">
+          <Link key={venue.id} to={`/locations/${venue.slug}`} className="arcade-card p-5">
             <p className="text-sm text-mint">{venue.city}</p>
             <h2 className="mt-2 font-display text-2xl">{venue.name}</h2>
             <p className="mt-2 text-sm text-muted">{venue.mall}</p>
