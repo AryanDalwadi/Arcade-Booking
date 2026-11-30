@@ -10,6 +10,8 @@ import {
   inventoryRejectedEventSchema,
   inventoryReleasedEventSchema,
   inventoryReservedEventSchema,
+  packageCodeSchema,
+  partyAvailabilitySchema,
   partyStartClocks,
   paymentCompletedEventSchema,
   paymentFailedEventSchema,
@@ -20,6 +22,7 @@ import { Postgres } from '../adapters/postgres';
 import { RedisAdapter } from '../adapters/redis';
 import type { PartyCatalog, QuoteProvider } from '../adapters/catalog';
 import type { SlotAvailability } from '../adapters/inventory';
+import { availabilitySpanDays, buildPartyAvailability, type AvailabilityOccupancy } from './availability';
 import { HOLD_TTL_SECONDS, bookingHoldKeys } from './holds';
 
 export async function handleBookingEvent(db: Postgres, event: unknown): Promise<void> {
@@ -327,6 +330,80 @@ export function bookingRoutes(
       slots.push({ clock, state });
     }
     res.json({ success: true, data: { slots } });
+  });
+  router.get('/party-availability', async (req, res) => {
+    const venueId = z.string().uuid().safeParse(req.query.venueId);
+    const packageCode = packageCodeSchema.safeParse(req.query.packageCode);
+    const from = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).safeParse(req.query.from);
+    const to = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).safeParse(req.query.to);
+    if (!venueId.success || !packageCode.success || !from.success || !to.success || !parties) {
+      res.status(400).json({ success: false, message: 'Choose a venue, package, and date range', code: 'VALIDATION_ERROR' });
+      return;
+    }
+    const span = availabilitySpanDays(from.data, to.data);
+    if (span < 0 || span > 41) {
+      res.status(400).json({ success: false, message: 'Choose at most 42 days', code: 'VALIDATION_ERROR' });
+      return;
+    }
+    let venue;
+    let packages;
+    let hours;
+    let blackouts;
+    try {
+      [venue, packages, hours, blackouts] = await Promise.all([
+        parties.venue(venueId.data),
+        parties.packages(venueId.data),
+        parties.hours(venueId.data),
+        parties.blackouts(venueId.data),
+      ]);
+    } catch {
+      res.status(404).json({ success: false, message: 'That venue was not found', code: 'VENUE_UNAVAILABLE' });
+      return;
+    }
+    if (!venue.active) {
+      res.status(404).json({ success: false, message: 'That venue was not found', code: 'VENUE_UNAVAILABLE' });
+      return;
+    }
+    const pack = packages.find((item) => item.code === packageCode.data && item.active);
+    if (!pack) {
+      res.status(404).json({ success: false, message: 'That package is not offered at this venue', code: 'PACKAGE_NOT_FOUND' });
+      return;
+    }
+    const zone = venue.timezone || 'Asia/Kolkata';
+    const rangeStart = zonedStart(from.data, '00:00', zone);
+    const rangeEnd = zonedStart(addUtcDays(to.data, 1), '00:00', zone);
+    const bookings = await db.query(
+      `SELECT status, start_at, duration_minutes FROM bookings
+       WHERE venue_id=$1
+         AND ${activeHoldSql}
+         AND start_at < $3::timestamptz
+         AND start_at + (duration_minutes * interval '1 minute') > $2::timestamptz`,
+      [venueId.data, rangeStart, rangeEnd],
+    );
+    const holds = await db.query(
+      `SELECT start_at, duration_minutes FROM party_holds
+       WHERE venue_id=$1
+         AND booking_id IS NULL
+         AND expires_at > now()
+         AND start_at < $3::timestamptz
+         AND start_at + (duration_minutes * interval '1 minute') > $2::timestamptz`,
+      [venueId.data, rangeStart, rangeEnd],
+    );
+    const occupancy: AvailabilityOccupancy[] = [
+      ...bookings.rows.map((row) => occupancyFrom(row as OccupancyRow)),
+      ...holds.rows.map((row) => ({ ...occupancyFrom(row as OccupancyRow), status: 'HOLD' })),
+    ];
+    const data = partyAvailabilitySchema.parse(buildPartyAvailability({
+      timezone: zone,
+      from: from.data,
+      to: to.data,
+      durationMinutes: pack.durationMinutes,
+      hours,
+      blackouts: blackouts.map((item) => item.blackoutDate),
+      occupancy,
+      now: new Date(),
+    }));
+    res.json({ success: true, data });
   });
   router.get('/bookings', requireAuth, async (req, res) => {
     const auth = readAuthContext(req)!;
@@ -822,6 +899,21 @@ async function holdMinutes(parties?: PartyCatalog) {
   } catch {
     return 10;
   }
+}
+
+type OccupancyRow = { status?: string; start_at: Date | string; duration_minutes: number };
+
+function occupancyFrom(row: OccupancyRow): AvailabilityOccupancy {
+  return {
+    status: row.status ?? 'HOLD',
+    startAt: row.start_at instanceof Date ? row.start_at : new Date(row.start_at),
+    durationMinutes: Number(row.duration_minutes),
+  };
+}
+
+function addUtcDays(day: string, count: number): string {
+  const [year, month, date] = day.split('-').map(Number);
+  return new Date(Date.UTC(year ?? 0, (month ?? 1) - 1, (date ?? 1) + count)).toISOString().slice(0, 10);
 }
 
 function zonedStart(day: string, clock: string, timeZone: string) {

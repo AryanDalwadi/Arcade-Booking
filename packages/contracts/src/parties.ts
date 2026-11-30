@@ -166,6 +166,27 @@ export const createPartyBookingSchema = z.object({
 
 export const partyStartClocks = ['11:00', '15:00', '19:00'] as const;
 
+export const partySlotAvailabilityStateSchema = z.enum([
+  'AVAILABLE',
+  'TEMPORARILY_HELD',
+  'BOOKED',
+  'UNAVAILABLE',
+]);
+export const partyDayAvailabilityStateSchema = z.enum(['AVAILABLE', 'PARTIAL', 'UNAVAILABLE']);
+export const partyAvailabilitySlotSchema = z.object({
+  clock: z.enum(partyStartClocks),
+  state: partySlotAvailabilityStateSchema,
+});
+export const partyAvailabilityDaySchema = z.object({
+  date: daySchema,
+  state: partyDayAvailabilityStateSchema,
+  slots: z.array(partyAvailabilitySlotSchema).length(3),
+});
+export const partyAvailabilitySchema = z.object({
+  timezone: z.string(),
+  days: z.array(partyAvailabilityDaySchema),
+});
+
 export const bookingRulesSchema = z.object({
   holdMinutes: z.number().int().min(1).max(120),
   paymentGraceMinutes: z.number().int().min(1).max(120).default(10),
@@ -198,3 +219,6 @@ export type VenueBlackout = z.infer<typeof venueBlackoutSchema>;
 export type CreatePartyBooking = z.infer<typeof createPartyBookingSchema>;
 export type CreateVenueBlackout = z.infer<typeof createVenueBlackoutSchema>;
 export type BookingRules = z.infer<typeof bookingRulesSchema>;
+export type PartySlotAvailabilityState = z.infer<typeof partySlotAvailabilityStateSchema>;
+export type PartyDayAvailabilityState = z.infer<typeof partyDayAvailabilityStateSchema>;
+export type PartyAvailability = z.infer<typeof partyAvailabilitySchema>;

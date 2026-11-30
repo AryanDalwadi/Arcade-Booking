@@ -1,8 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import type { BookingRules, Inclusion, PackageTemplate, Venue, VenueBlackout, VenueHour, VenuePackage } from '@arcade/contracts';
-
-const partyStartClocks = ['11:00', '15:00', '19:00'] as const;
+import type { BookingRules, Inclusion, PackageTemplate, PartyAvailability, Venue, VenuePackage } from '@arcade/contracts';
 import { api } from '../api';
 import { useAuth } from '../auth';
 import { formatMoney } from '../money';
@@ -13,6 +11,7 @@ const gateway = import.meta.env.VITE_API_GATEWAY_URL || 'http://localhost:4000';
 const liveHoldIds = new Set<string>();
 type Step = 'choose' | 'info' | 'review';
 type PartyHold = { id: string; token: string; expiresAt: string };
+type AvailabilityDay = PartyAvailability['days'][number];
 
 type Pack = PackageTemplate | VenuePackage;
 
@@ -23,8 +22,9 @@ export function PartyReservation() {
   const [inclusions, setInclusions] = useState<Inclusion[]>([]);
   const [defaults, setDefaults] = useState<PackageTemplate[]>([]);
   const [packages, setPackages] = useState<Pack[]>([]);
-  const [hours, setHours] = useState<VenueHour[]>([]);
-  const [blackouts, setBlackouts] = useState<VenueBlackout[]>([]);
+  const [availability, setAvailability] = useState<AvailabilityDay[]>([]);
+  const [availabilityNote, setAvailabilityNote] = useState('');
+  const [availabilityReady, setAvailabilityReady] = useState(false);
   const [venueId, setVenueId] = useState(params.get('venue') ?? '');
   const [packageCode, setPackageCode] = useState(params.get('package') ?? '');
   const [guests, setGuests] = useState(0);
@@ -48,7 +48,6 @@ export function PartyReservation() {
   const [holdSeconds, setHoldSeconds] = useState(10 * 60);
   const [hold, setHold] = useState<PartyHold | null>(null);
   const [reserving, setReserving] = useState(false);
-  const [slotState, setSlotState] = useState<Record<string, 'open' | 'held' | 'booked'>>({});
   const [error, setError] = useState('');
   const [paying, setPaying] = useState(false);
   const [paid, setPaid] = useState(false);
@@ -104,18 +103,10 @@ export function PartyReservation() {
   useEffect(() => {
     if (!venueId) {
       setPackages(defaults);
-      setHours([]);
-      setBlackouts([]);
       return;
     }
-    Promise.all([
-      api<VenuePackage[]>(`/api/catalog/venues/${venueId}/packages`),
-      api<VenueHour[]>(`/api/catalog/venues/${venueId}/hours`),
-      api<VenueBlackout[]>(`/api/catalog/venues/${venueId}/blackouts`),
-    ]).then(([nextPackages, nextHours, nextBlackouts]) => {
+    api<VenuePackage[]>(`/api/catalog/venues/${venueId}/packages`).then((nextPackages) => {
       setPackages(nextPackages);
-      setHours(nextHours);
-      setBlackouts(nextBlackouts);
       setPackageCode((current) => current && nextPackages.some((item) => item.code === current) ? current : nextPackages[0]?.code ?? '');
     }).catch((reason: Error) => setError(reason.message));
   }, [venueId, defaults]);
@@ -140,64 +131,55 @@ export function PartyReservation() {
     return () => window.clearInterval(timer);
   }, []);
   const now = useMemo(() => venueClock(venue?.timezone || 'Asia/Kolkata', nowTick), [venue?.timezone, nowTick]);
-  const blackoutDays = useMemo(() => new Set(blackouts.map((item) => item.blackoutDate)), [blackouts]);
-  const closedDays = useMemo(() => {
-    const days = new Set(blackoutDays);
-    if (!selected || hours.length === 0) return days;
-    const weekday = new Date(`${now.date}T12:00:00`).getDay();
-    const hour = hours.find((item) => item.dayOfWeek === weekday && item.active);
-    const open = hour ? clockMinutes(hour.opensAt) : 0;
-    const close = hour ? clockMinutes(hour.closesAt) : 0;
-    const stillOpen = Boolean(hour) && partyStartClocks.some((clock) => {
-      const start = clockMinutes(clock);
-      return start > now.minutes && start >= open && start + selected.durationMinutes <= close;
-    });
-    if (!stillOpen) days.add(now.date);
-    return days;
-  }, [blackoutDays, selected, hours, now]);
-  const times = useMemo(() => {
-    if (!selected || !day) return [];
-    const weekday = new Date(`${day}T12:00:00`).getDay();
-    const hour = hours.find((item) => item.dayOfWeek === weekday && item.active);
-    if (!hour) return [];
-    const open = clockMinutes(hour.opensAt);
-    const close = clockMinutes(hour.closesAt);
-    return partyStartClocks.filter((clock) => {
-      const start = clockMinutes(clock);
-      return start >= open && start + selected.durationMinutes <= close;
-    });
-  }, [selected, day, hours]);
+  const month = useMemo(() => monthBounds(cursor), [cursor]);
+  const selectedDay = availability.find((item) => item.date === day);
 
   useEffect(() => {
-    if (day && (day < now.date || closedDays.has(day))) {
-      setDay('');
-      setTime('');
-    } else if (time && day === now.date && clockMinutes(time) <= now.minutes) {
-      setTime('');
-    }
-  }, [day, time, now, closedDays]);
-
-  useEffect(() => {
-    if (!venueId || !day || step !== 'choose') {
-      return;
-    }
+    if (!venueId || !packageCode || step !== 'choose') return;
     let cancelled = false;
+    setAvailability([]);
+    setAvailabilityReady(false);
+    setAvailabilityNote('');
     const load = () => {
-      api<{ slots: Array<{ clock: string; state: 'open' | 'held' | 'booked' }> }>(`/api/booking/party-slots?venueId=${venueId}&date=${day}`)
+      const path = `/api/booking/party-availability?venueId=${venueId}&packageCode=${encodeURIComponent(packageCode)}&from=${month.from}&to=${month.to}`;
+      api<PartyAvailability>(path)
         .then((data) => {
-          if (!cancelled) setSlotState(Object.fromEntries(data.slots.map((slot) => [slot.clock, slot.state])));
+          if (cancelled) return;
+          setAvailability(data.days);
+          setAvailabilityNote('');
+          setAvailabilityReady(true);
         })
         .catch(() => {
-          if (!cancelled) setSlotState({});
+          if (cancelled) return;
+          setAvailabilityReady(true);
+          setAvailabilityNote('Availability did not refresh');
         });
     };
     load();
-    const timer = window.setInterval(load, 4000);
+    const timer = window.setInterval(load, 4_000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') load();
+    };
+    document.addEventListener('visibilitychange', onVisible);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [venueId, day, step]);
+  }, [venueId, packageCode, month.from, month.to, step]);
+
+  useEffect(() => {
+    if (!selectedDay || !time) return;
+    const slot = selectedDay.slots.find((item) => item.clock === time);
+    if (slot && slot.state !== 'AVAILABLE') setTime('');
+  }, [selectedDay, time]);
+
+  useEffect(() => {
+    if (day && day < now.date) {
+      setDay('');
+      setTime('');
+    }
+  }, [day, now.date]);
 
   const total = selected ? selected.pricePerPersonCents * guests : 0;
   const inclusionNames = inclusions.filter((item) => selected?.inclusionIds.includes(item.id));
@@ -492,33 +474,46 @@ export function PartyReservation() {
 
         <section>
           <h2 className="font-display text-xl">What date would you like to reserve?</h2>
+          {!availabilityReady && venueId && packageCode && <p className="mt-2 text-sm text-muted">Loading availability…</p>}
+          {availabilityNote && <p className="mt-2 text-sm text-warn">{availabilityNote}</p>}
           <MonthCalendar
             cursor={cursor}
             selected={day}
-            blocked={closedDays}
             today={now.date}
+            days={availability}
             onCursor={setCursor}
             onSelect={(value) => { setDay(value); setTime(''); }}
           />
+          <AvailabilityLegend />
           {day && <p className="mt-3 text-sm">Selected date: {displayDay(day)}</p>}
         </section>
 
         <section>
           <h2 className="font-display text-xl">Available times</h2>
           {!day && <p className="mt-2 text-sm text-muted">Choose a date to see start times.</p>}
-          {day && times.length === 0 && <p className="mt-2 text-sm text-muted">The venue is closed that day, or the package does not fit the hours.</p>}
-          <div className="mt-3 flex flex-wrap gap-2">
-            {times.map((slot) => {
-              const state = slotState[slot] ?? 'open';
-              const passed = day === now.date && clockMinutes(slot) <= now.minutes;
-              const blocked = passed || state !== 'open';
-              return (
-                <button key={slot} type="button" disabled={blocked} onClick={() => setTime(slot)} className={`rounded-lg px-4 py-2 text-sm font-semibold ${time === slot ? 'bg-mint text-mint-ink' : 'border border-line'} ${blocked ? 'text-muted' : ''}`}>
-                  {clockLabel(slot)}{state === 'booked' ? ' · booked' : ''}
-                </button>
-              );
-            })}
-          </div>
+          {day && !selectedDay && <p className="mt-2 text-sm text-muted">Loading availability…</p>}
+          {selectedDay && selectedDay.slots.every((slot) => slot.state === 'UNAVAILABLE') && (
+            <p className="mt-2 text-sm text-muted">The venue is closed that day, or the package does not fit the hours.</p>
+          )}
+          {selectedDay && (
+            <div className="mt-3 grid gap-2 sm:grid-cols-3">
+              {selectedDay.slots.map((slot) => {
+                const open = slot.state === 'AVAILABLE';
+                return (
+                  <button
+                    key={slot.clock}
+                    type="button"
+                    disabled={!open}
+                    onClick={() => setTime(slot.clock)}
+                    className={`rounded-2xl border px-4 py-3 text-left ${time === slot.clock ? 'border-mint bg-mint text-mint-ink' : 'border-line'} ${open ? '' : 'text-muted'}`}
+                  >
+                    <span className="block font-semibold">{clockLabel(slot.clock)}</span>
+                    <span className="mt-1 block text-xs">{slotStatusLabel(slot.state)}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </section>
 
         <section className="grid gap-4 md:grid-cols-2">
@@ -645,10 +640,46 @@ function longDate(day: string) {
   return `${value.toLocaleString('en-US', { month: 'long' })} ${dayNumber}${suffix}`;
 }
 
-function MonthCalendar({ cursor, selected, blocked, today, onCursor, onSelect }: {
+function AvailabilityLegend() {
+  const items = [
+    ['bg-mint', 'Available'],
+    ['bg-warn', 'Partially available'],
+    ['bg-line', 'Unavailable'],
+  ];
+  return (
+    <ul className="mt-3 flex flex-wrap gap-3 text-xs text-muted">
+      {items.map(([swatch, label]) => (
+        <li key={label} className="flex items-center gap-2">
+          <span className={`size-2.5 rounded-full ${swatch}`} />
+          {label}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function slotStatusLabel(state: AvailabilityDay['slots'][number]['state']) {
+  if (state === 'TEMPORARILY_HELD') return 'Temporarily held';
+  if (state === 'BOOKED') return 'Booked';
+  if (state === 'UNAVAILABLE') return 'Unavailable';
+  return 'Available';
+}
+
+function monthBounds(cursor: Date) {
+  const year = cursor.getFullYear();
+  const month = cursor.getMonth();
+  const last = new Date(year, month + 1, 0).getDate();
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return {
+    from: `${year}-${pad(month + 1)}-01`,
+    to: `${year}-${pad(month + 1)}-${pad(last)}`,
+  };
+}
+
+function MonthCalendar({ cursor, selected, days, today, onCursor, onSelect }: {
   cursor: Date;
   selected: string;
-  blocked: Set<string>;
+  days: AvailabilityDay[];
   today: string;
   onCursor: (date: Date) => void;
   onSelect: (day: string) => void;
@@ -673,10 +704,13 @@ function MonthCalendar({ cursor, selected, blocked, today, onCursor, onSelect }:
         {cells.map((cell, index) => {
           if (!cell) return <span key={`empty-${index}`} />;
           const value = `${year}-${String(month + 1).padStart(2, '0')}-${cell.padStart(2, '0')}`;
-          const disabled = value < today || blocked.has(value);
+          const state = days.find((item) => item.date === value)?.state;
+          const disabled = value < today || state !== 'AVAILABLE' && state !== 'PARTIAL';
           const active = value === selected;
+          const tone = state === 'AVAILABLE' ? 'text-mint' : state === 'PARTIAL' ? 'text-warn' : 'text-line';
+          const label = state === 'AVAILABLE' ? 'available' : state === 'PARTIAL' ? 'partially available' : 'unavailable';
           return (
-            <button key={value} type="button" disabled={disabled} onClick={() => onSelect(value)} className={`rounded-lg py-2 ${active ? 'bg-mint font-semibold text-mint-ink' : disabled ? 'text-line' : 'hover:bg-void'}`}>
+            <button key={value} type="button" disabled={disabled} aria-label={`${cell} ${label}`} onClick={() => onSelect(value)} className={`rounded-lg py-2 ${active ? 'bg-mint font-semibold text-mint-ink' : disabled ? 'text-line' : `${tone} hover:bg-void`}`}>
               {cell}
             </button>
           );

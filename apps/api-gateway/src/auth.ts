@@ -9,7 +9,7 @@ const publicPaths = new Set([
 ]);
 
 const publicCatalogRead = /^\/api\/catalog\/(?:venues(?:\/slug\/[^/]+|\/[^/]+(?:\/(?:hours|rooms|packages|blackouts))?|)|party-types|inclusions|package-templates|booking-rules|machines(?:\/[^/]+\/(?:quote|units|downtime))?)$/;
-const publicPartySlots = /^\/api\/booking\/party-slots$/;
+const publicPartySlots = /^\/api\/booking\/party-(?:slots|availability)$/;
 const publicPartyHold = /^\/api\/booking\/party-holds(?:\/[^/]+\/release)?$/;
 const publicInventoryRead = /^\/api\/inventory\/machines\/[^/]+\/calendar$/;
 
