@@ -69,6 +69,29 @@ export function catalogRoutes(db: Postgres, redis: RedisAdapter): Router {
     });
     return res.json({ success: true, data: quote });
   });
+  router.get('/machines/:machineId/units', async (req, res) => {
+    const rows = await db.query(
+      `SELECT id, machine_id, label, status FROM machine_units WHERE machine_id=$1 ORDER BY label`,
+      [req.params.machineId],
+    );
+    return res.json({ success: true, data: rows.rows });
+  });
+  router.get('/machines/:machineId/downtime', async (req, res) => {
+    const date = String(req.query.date ?? '');
+    const rows = await db.query(
+      `SELECT d.id, d.unit_id, d.starts_at, d.ends_at, d.reason
+       FROM machine_downtime d
+       INNER JOIN machine_units u ON u.id=d.unit_id
+       WHERE u.machine_id=$1
+         AND (
+           $2::date IS NULL
+           OR (d.starts_at < $2::date + interval '1 day' AND d.ends_at > $2::date)
+         )
+       ORDER BY d.starts_at`,
+      [req.params.machineId, /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : null],
+    );
+    return res.json({ success: true, data: rows.rows });
+  });
   router.patch('/machines/:machineId', requireAnyRole('ADMIN', 'STAFF'), async (req, res) => {
     const input = updateMachineSchema.parse(req.body);
     const sets: string[] = [];

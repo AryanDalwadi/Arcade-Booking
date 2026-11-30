@@ -52,7 +52,7 @@ export function Select({
     </div>
   );
 }
-export const panelClass = 'rounded-lg border border-line bg-linear-to-br from-[#1b1d32e6] to-[#0e101ee6] p-5';
+export const panelClass = 'rounded-lg border border-line bg-panel p-5 shadow-[0_0_0_1px_#8b5cf614]';
 export const tableWrapClass = `${panelClass} overflow-x-auto p-0`;
 export const tableClass = 'w-full border-collapse text-left';
 export const thClass = 'border-b border-line px-4 py-4 text-[10px] font-semibold uppercase tracking-[0.12em] text-faint';

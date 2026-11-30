@@ -15,6 +15,7 @@ const schema = z.object({
   RAZORPAY_KEY_SECRET: z.string().optional().transform((value) => value?.trim() || undefined),
   RAZORPAY_WEBHOOK_SECRET: z.string().optional().transform((value) => value?.trim() || undefined),
   RESERVATION_HOLD_SECONDS: z.coerce.number().int().positive().default(600),
+  ALLOW_SIMULATED_PAYMENTS: z.string().optional(),
 });
 
 export type Env = z.infer<typeof schema>;

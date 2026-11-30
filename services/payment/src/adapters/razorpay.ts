@@ -13,7 +13,7 @@ export interface OrderGateway {
     receipt: string;
     notes: Record<string, string>;
   }): Promise<CheckoutSession>;
-  findCapturedPayment?(orderId: string): Promise<{ paymentId: string } | null>;
+  findCapturedPayment?(orderId: string): Promise<{ paymentId: string; amountCents?: number } | null>;
 }
 
 export class SimulatedOrderGateway implements OrderGateway {
@@ -59,15 +59,15 @@ export class RazorpayOrderGateway implements OrderGateway {
     return { orderId: body.id, keyId: this.keyId, provider: 'RAZORPAY' };
   }
 
-  async findCapturedPayment(orderId: string): Promise<{ paymentId: string } | null> {
+  async findCapturedPayment(orderId: string): Promise<{ paymentId: string; amountCents: number } | null> {
     const auth = Buffer.from(`${this.keyId}:${this.keySecret}`).toString('base64');
     const response = await fetch(`https://api.razorpay.com/v1/orders/${orderId}/payments`, {
       headers: { Authorization: `Basic ${auth}` },
     });
     const body = await response.json().catch(() => null) as {
-      items?: { id?: string; status?: string }[];
+      items?: { id?: string; status?: string; amount?: number }[];
     } | null;
     const captured = body?.items?.find((item) => item.status === 'captured' && item.id);
-    return captured?.id ? { paymentId: captured.id } : null;
+    return captured?.id ? { paymentId: captured.id, amountCents: Number(captured.amount) } : null;
   }
 }

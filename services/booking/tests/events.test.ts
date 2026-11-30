@@ -43,6 +43,6 @@ describe('booking payment and inventory events', () => {
         status: 'COMPLETED',
       },
     });
-    expect(String(query.mock.calls[0]?.[0])).toContain("status IN ('PAYMENT_FAILED', 'CANCELLED')");
+    expect(String(query.mock.calls[0]?.[0])).toContain("status IN ('PAYMENT_FAILED', 'CANCELLED', 'EXPIRED')");
   });
 });

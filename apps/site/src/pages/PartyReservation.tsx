@@ -95,26 +95,6 @@ export function PartyReservation() {
   }, [step, hold]);
 
   useEffect(() => {
-    if (!hold) return;
-    liveHoldIds.add(hold.id);
-    const current = hold;
-    const releaseOnHide = () => {
-      if (payingRef.current || claimedRef.current || !liveHoldIds.has(current.id)) return;
-      liveHoldIds.delete(current.id);
-      void releasePartyHold(current);
-    };
-    window.addEventListener('pagehide', releaseOnHide);
-    return () => {
-      window.removeEventListener('pagehide', releaseOnHide);
-      liveHoldIds.delete(current.id);
-      window.setTimeout(() => {
-        if (liveHoldIds.has(current.id) || claimedRef.current) return;
-        void releasePartyHold(current);
-      }, 400);
-    };
-  }, [hold]);
-
-  useEffect(() => {
     if (step === 'review' && holdSeconds === 0) {
       setAskAuth(false);
       setError('This reservation time ran out. Go back and choose the time again.');

@@ -8,9 +8,14 @@ const publicPaths = new Set([
   '/api/payment/webhooks/razorpay',
 ]);
 
-const publicCatalogRead = /^\/api\/catalog\/(?:venues(?:\/slug\/[^/]+|\/[^/]+(?:\/(?:hours|rooms|packages|blackouts))?|)|party-types|inclusions|package-templates|booking-rules|machines(?:\/[^/]+\/quote)?)$/;
+const publicCatalogRead = /^\/api\/catalog\/(?:venues(?:\/slug\/[^/]+|\/[^/]+(?:\/(?:hours|rooms|packages|blackouts))?|)|party-types|inclusions|package-templates|booking-rules|machines(?:\/[^/]+\/(?:quote|units|downtime))?)$/;
 const publicPartySlots = /^\/api\/booking\/party-slots$/;
 const publicPartyHold = /^\/api\/booking\/party-holds(?:\/[^/]+\/release)?$/;
+const publicInventoryRead = /^\/api\/inventory\/machines\/[^/]+\/calendar$/;
+
+export function isPublicInventoryRead(method: string, path: string): boolean {
+  return method === 'GET' && publicInventoryRead.test(path);
+}
 
 function isPublicPartyAccess(method: string, path: string): boolean {
   if (method === 'GET' && publicPartySlots.test(path)) return true;
@@ -38,7 +43,7 @@ export function verifyJwt(config: GatewayConfig) {
     }
     const [scheme, token] = request.headers.authorization?.split(' ') ?? [];
     if (scheme !== 'Bearer' || !token) {
-      if (isPublicCatalogRead(request.method, request.path) || isPublicPartyAccess(request.method, request.path)) {
+      if (isPublicCatalogRead(request.method, request.path) || isPublicPartyAccess(request.method, request.path) || isPublicInventoryRead(request.method, request.path)) {
         next();
         return;
       }

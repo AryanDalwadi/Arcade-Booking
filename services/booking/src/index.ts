@@ -43,15 +43,11 @@ async function connectDependencies() {
         (event) => handleBookingEvent(db, event),
       );
       await redis.connect();
-      dependencyReady = true;
       relayTimer = setInterval(() => void relayOutbox().catch((error) => log('error', 'outbox.relay.failed', {
         service: 'booking',
         error: error instanceof Error ? error.message : String(error),
       })), 1_000);
-      holdTimer = setInterval(() => void expireHeldBookings(db).catch((error) => log('error', 'booking.hold.expire.failed', {
-        service: 'booking',
-        error: error instanceof Error ? error.message : String(error),
-      })), 5_000);
+      dependencyReady = true;
     } catch (error) {
       dependencyReady = false;
       log('error', 'dependency.startup.failed', {
@@ -70,6 +66,10 @@ const app = createHttpApp({
   routes: bookingRoutes(db, redis, catalog, inventory, catalog),
 });
 const server = createServer(app);
+holdTimer = setInterval(() => void expireHeldBookings(db).catch((error) => log('error', 'booking.hold.expire.failed', {
+  service: 'booking',
+  error: error instanceof Error ? error.message : String(error),
+})), 5_000);
 server.listen(env.PORT, () => log('info', 'service.listen', {
   service: 'booking',
   port: env.PORT,

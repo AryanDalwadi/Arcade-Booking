@@ -2,6 +2,7 @@ import { slotAvailabilitySchema } from '@arcade/contracts';
 
 export interface SlotAvailability {
   available(machineId: string, startAt: string, durationMinutes: number): Promise<boolean>;
+  session?(bookingId: string, action: 'check-in' | 'complete', auth: { subject: string; roles: string }): Promise<void>;
 }
 
 export class InventoryClient implements SlotAvailability {
@@ -18,5 +19,19 @@ export class InventoryClient implements SlotAvailability {
       throw new Error(`Inventory could not check slot availability (${response.status})`);
     }
     return slotAvailabilitySchema.parse(body.data).available;
+  }
+
+  async session(bookingId: string, action: 'check-in' | 'complete', auth: { subject: string; roles: string }): Promise<void> {
+    const response = await fetch(`${this.baseUrl.replace(/\/$/, '')}/v1/reservations/${bookingId}/${action}`, {
+      method: 'POST',
+      headers: {
+        'x-auth-subject': auth.subject,
+        'x-auth-roles': auth.roles,
+      },
+      signal: AbortSignal.timeout(3_000),
+    });
+    if (!response.ok && response.status !== 404) {
+      throw new Error(`Inventory could not ${action} (${response.status})`);
+    }
   }
 }

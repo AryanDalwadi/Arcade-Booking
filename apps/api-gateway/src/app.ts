@@ -4,7 +4,7 @@ import express, { type ErrorRequestHandler, type RequestHandler } from 'express'
 import helmet from 'helmet';
 import { createProxyMiddleware } from 'http-proxy-middleware';
 import { requireAnyRole } from '@arcade/service-auth';
-import { verifyJwt } from './auth.js';
+import { isPublicInventoryRead, verifyJwt } from './auth.js';
 import type { GatewayConfig } from './config.js';
 import { MemoryRateLimitStore, rateLimit, type RateLimitStore } from './rate-limit.js';
 
@@ -16,6 +16,7 @@ const services = [
   ['booking', 'BOOKING_SERVICE_URL'],
   ['payment', 'PAYMENT_SERVICE_URL'],
   ['notification', 'NOTIFICATION_SERVICE_URL'],
+  ['inventory', 'INVENTORY_SERVICE_URL'],
   ['analytics', 'ANALYTICS_SERVICE_URL'],
 ] as const;
 
@@ -98,6 +99,10 @@ export function createApp(
     return staffOrAdmin(request, response, next);
   });
   app.use('/api/notification', staffOrAdmin);
+  app.use('/api/inventory', (request, response, next) => {
+    const path = request.path.startsWith('/api/inventory') ? request.path : `/api/inventory${request.path}`;
+    return isPublicInventoryRead(request.method, path) ? next() : staffOrAdmin(request, response, next);
+  });
   app.use('/api/analytics', staffOrAdmin);
 
   for (const [name, configKey] of services) {

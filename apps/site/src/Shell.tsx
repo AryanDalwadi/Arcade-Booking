@@ -27,10 +27,10 @@ export function Shell() {
 
   return (
     <div className="min-h-screen">
-      <header className="border-b border-line bg-void/80 backdrop-blur">
-        <div className="mx-auto flex max-w-6xl items-center gap-6 px-5 py-4">
-          <Link to="/" className="font-display text-xl tracking-wide text-mint">Neon Arcade</Link>
-          <nav className="flex flex-1 items-center gap-4 text-sm text-muted">
+      <header className="sticky top-0 z-30 border-b border-line bg-void/80 backdrop-blur">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-5 gap-y-3 px-5 py-4">
+          <Link to="/" className="font-display text-xl tracking-wide text-violet">Neon Arcade</Link>
+          <nav className="order-last flex w-full flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted sm:order-none sm:w-auto sm:flex-1">
             <div className="relative">
               <button
                 type="button"
@@ -62,12 +62,12 @@ export function Shell() {
             ))}
           </nav>
           {user ? (
-            <div className="flex items-center gap-3 text-sm">
+            <div className="ml-auto flex shrink-0 items-center gap-3 text-sm">
               <Link to="/account/bookings" className="text-ink">{user.displayName}</Link>
               <button type="button" className="text-muted hover:text-ink" onClick={logout}>Sign out</button>
             </div>
           ) : (
-            <Link to="/login" className="rounded-full bg-mint px-4 py-2 text-sm font-semibold text-mint-ink">Sign in</Link>
+            <Link to="/login" className="ml-auto shrink-0 rounded-full bg-violet px-4 py-2 text-sm font-semibold whitespace-nowrap text-white">Sign in</Link>
           )}
         </div>
       </header>
