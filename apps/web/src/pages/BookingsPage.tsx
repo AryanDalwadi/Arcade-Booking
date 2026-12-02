@@ -63,6 +63,9 @@ export function BookingsPage({ portal }: { portal: 'customer' | 'admin' }) {
   const [playerFilter, setPlayerFilter] = useState('');
   const [machineFilter, setMachineFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+  const [addonFilter, setAddonFilter] = useState('');
   const [dense, setDense] = useState(false);
   const [pageSize, setPageSize] = useState(15);
   const [page, setPage] = useState(1);
@@ -151,8 +154,13 @@ export function BookingsPage({ portal }: { portal: 'customer' | 'admin' }) {
   const filtered = useMemo(() => {
     const playerTerm = playerFilter.trim().toLowerCase();
     const machineTerm = machineFilter.trim().toLowerCase();
+    const addonTerm = addonFilter.trim().toLowerCase();
     return visibleBookings.filter((booking) => {
       if (statusFilter !== 'ALL' && booking.status !== statusFilter) return false;
+      const day = booking.startAt.slice(0, 10);
+      if (fromDate && day < fromDate) return false;
+      if (toDate && day > toDate) return false;
+      if (addonTerm && !(booking.addons ?? []).some((line) => line.name.toLowerCase().includes(addonTerm))) return false;
       if (machineTerm) {
         const machineName = bookingLabel(booking, machines);
         if (!machineName.toLowerCase().includes(machineTerm)) return false;
@@ -163,7 +171,7 @@ export function BookingsPage({ portal }: { portal: 'customer' | 'admin' }) {
       }
       return true;
     });
-  }, [visibleBookings, statusFilter, machineFilter, playerFilter, machines, portal, users]);
+  }, [visibleBookings, statusFilter, machineFilter, playerFilter, addonFilter, fromDate, toDate, machines, portal, users]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const currentPage = Math.min(page, totalPages);
@@ -301,6 +309,17 @@ export function BookingsPage({ portal }: { portal: 'customer' | 'admin' }) {
           )}
           <FilterTextInput label="Machine / party" value={machineFilter} onChange={(value) => { setMachineFilter(value); setPage(1); }} placeholder="Filter machine or party…" />
           <FilterSelect label="Status" value={statusFilter} onChange={(value) => { setStatusFilter(value); setPage(1); }} options={statusOptions} />
+          {portal === 'admin' && (
+            <>
+              <FilterTextInput label="Add-on" value={addonFilter} onChange={(value) => { setAddonFilter(value); setPage(1); }} placeholder="Filter add-on…" />
+              <label className="grid gap-1 text-xs text-mist">From
+                <input className="rounded-xl border border-line bg-void px-3 py-2 text-sm text-ink" type="date" value={fromDate} onChange={(event) => { setFromDate(event.target.value); setPage(1); }} />
+              </label>
+              <label className="grid gap-1 text-xs text-mist">To
+                <input className="rounded-xl border border-line bg-void px-3 py-2 text-sm text-ink" type="date" value={toDate} onChange={(event) => { setToDate(event.target.value); setPage(1); }} />
+              </label>
+            </>
+          )}
         </div>
       </FilterBar>
 
@@ -362,7 +381,14 @@ export function BookingsPage({ portal }: { portal: 'customer' | 'admin' }) {
                     )}
                     <td className={cellClass}>{(currentPage - 1) * pageSize + index + 1}</td>
                     {portal === 'admin' && <td className={cellClass}>{userLabel(booking.userId, users)}</td>}
-                    <td className={cellClass}>{bookingLabel(booking, machines)}</td>
+                    <td className={cellClass}>
+                      <div>{bookingLabel(booking, machines)}</div>
+                      {(booking.addons ?? []).length > 0 && (
+                        <div className="mt-1 text-xs text-muted">
+                          {booking.addons?.map((line) => `${line.name} × ${line.quantity}`).join(', ')}
+                        </div>
+                      )}
+                    </td>
                     <td className={cellClass}>{new Date(booking.startAt).toLocaleString()}</td>
                     <td className={cellClass}>{booking.durationMinutes} min</td>
                     <td className={cellClass}>{formatMoney(booking.amountCents, booking.currency)}</td>

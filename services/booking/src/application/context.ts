@@ -23,6 +23,7 @@ import { RedisAdapter } from '../adapters/redis';
 import type { PartyCatalog, QuoteProvider } from '../adapters/catalog';
 import type { SlotAvailability } from '../adapters/inventory';
 import { availabilitySpanDays, buildPartyAvailability, type AvailabilityOccupancy } from './availability';
+import { quoteAddons, type AddonOfferInput, type QuotedAddonLine } from './partyAddons';
 import { HOLD_TTL_SECONDS, bookingHoldKeys } from './holds';
 
 export async function handleBookingEvent(db: Postgres, event: unknown): Promise<void> {
@@ -415,7 +416,23 @@ export function bookingRoutes(
     const sql = values.length
       ? 'SELECT * FROM bookings WHERE user_id=$1 ORDER BY created_at DESC'
       : 'SELECT * FROM bookings ORDER BY created_at DESC';
-    res.json({ success: true, data: (await db.query(sql, values)).rows });
+    const rows = (await db.query(sql, values)).rows as Array<Record<string, unknown>>;
+    res.json({ success: true, data: await attachAddonLines(db, rows) });
+  });
+  router.post('/party-quote', async (req, res) => {
+    const input = createPartyBookingSchema.parse(req.body);
+    const quoted = await quoteParty(res, input);
+    if (!quoted) return;
+    res.json({
+      success: true,
+      data: {
+        packageCents: quoted.packageCents,
+        lines: quoted.lines,
+        amountCents: quoted.amountCents,
+        currency: quoted.currency,
+        offers: quoted.offers,
+      },
+    });
   });
   router.post('/party-holds', async (req, res) => {
     await createPartyHold(req, res);
@@ -492,6 +509,22 @@ export function bookingRoutes(
       hold = await db.transaction(async (client) => {
         await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))', [quoted.venueId]);
         if (await slotBusy((sql, values) => client.query(sql, [...values]), quoted.venueId, quoted.start.toISOString(), quoted.end.toISOString(), quoted.partyRoomId)) throw new SlotTaken();
+        const query = (sql: string, values: readonly unknown[]) => client.query(sql, [...values]);
+        const reserved = await reservedAddonQuantities(query, quoted.venueId, quoted.zone, quoted.serviceDate);
+        const reservedSizes = await reservedChoiceQuantities(query, quoted.venueId, quoted.zone, quoted.serviceDate, 'line_key');
+        const reservedToppings = await reservedChoiceQuantities(query, quoted.venueId, quoted.zone, quoted.serviceDate, 'topping_key');
+        const priced = quoteAddons({
+          guestCount: quoted.guestCount,
+          startAt: quoted.start,
+          now: new Date(),
+          selections: quoted.selections,
+          offers: quoted.offersInput,
+          reserved,
+          reservedSizes,
+          reservedToppings,
+        });
+        if (!priced.ok) throw new AddonRejected(priced.status, priced.code, priced.message);
+        const amountCents = priced.lines.reduce((sum, line) => sum + line.lineTotalCents, quoted.packageCents);
         const inserted = await client.query(
           `INSERT INTO party_holds(
              token, venue_id, package_code, guest_count, party_room_id, start_at,
@@ -505,23 +538,36 @@ export function bookingRoutes(
             quoted.partyRoomId,
             quoted.start.toISOString(),
             quoted.durationMinutes,
-            quoted.amountCents,
+            amountCents,
             quoted.currency,
             minutes,
           ],
         );
-        return inserted.rows[0] as { id: string; expires_at: Date | string };
+        const row = inserted.rows[0] as { id: string; expires_at: Date | string };
+        await insertHoldAddons((sql, values) => client.query(sql, [...values]), row.id, priced.lines);
+        return { ...row, lines: priced.lines, amountCents };
       });
     } catch (error) {
       if (error instanceof SlotTaken) {
         res.status(409).json({ success: false, message: 'That time is held. Pick another one.', code: 'PARTY_SLOT_UNAVAILABLE' });
         return;
       }
+      if (error instanceof AddonRejected) {
+        res.status(error.status).json({ success: false, message: error.message, code: error.code });
+        return;
+      }
       throw error;
     }
     res.status(201).json({
       success: true,
-      data: { id: hold.id, token, expiresAt: new Date(hold.expires_at).toISOString() },
+      data: {
+        id: hold.id,
+        token,
+        expiresAt: new Date(hold.expires_at).toISOString(),
+        amountCents: hold.amountCents,
+        currency: quoted.currency,
+        lines: hold.lines,
+      },
     });
     await recordStatus(db, { holdId: hold.id, toStatus: 'HELD', reason: 'SLOT_HELD' });
     log('info', 'booking.hold.created', { service: 'booking', holdId: hold.id, venueId: quoted.venueId });
@@ -594,6 +640,19 @@ export function bookingRoutes(
         );
         const row = inserted.rows[0] as Record<string, unknown>;
         await client.query('UPDATE party_holds SET booking_id=$2 WHERE id=$1', [id.data, row.id]);
+        await client.query(
+          `INSERT INTO booking_addons(
+             booking_id, addon_id, line_key, name, pricing_model, unit_price_cents, quantity, guest_count, line_total_cents, currency
+           )
+           SELECT $2, addon_id, line_key, name, pricing_model, unit_price_cents, quantity, guest_count, line_total_cents, currency
+           FROM party_hold_addons WHERE hold_id=$1`,
+          [id.data, row.id],
+        );
+        await client.query(
+          `INSERT INTO booking_toppings(booking_id, line_key, topping_key, quantity)
+           SELECT $2, line_key, topping_key, quantity FROM party_hold_toppings WHERE hold_id=$1`,
+          [id.data, row.id],
+        );
         return row;
       });
       res.status(201).json({ success: true, data: { id: booking.id, holdExpiresAt: booking.hold_expires_at } });
@@ -774,8 +833,8 @@ export function bookingRoutes(
       });
       return;
     }
-    const amountCents = pack.pricePerPersonCents * input.guestCount;
-    if (amountCents <= 0) {
+    const packageCents = pack.pricePerPersonCents * input.guestCount;
+    if (packageCents <= 0) {
       res.status(422).json({ success: false, message: 'This package has no price', code: 'PACKAGE_UNPRICED' });
       return;
     }
@@ -815,16 +874,75 @@ export function bookingRoutes(
       res.status(422).json({ success: false, message: 'Parties start at 11:00 AM, 3:00 PM, or 7:00 PM', code: 'SLOT_NOT_OFFERED' });
       return;
     }
+    let catalogOffers;
+    try {
+      catalogOffers = await parties.venueAddons(input.venueId);
+    } catch {
+      res.status(422).json({ success: false, message: 'That venue could not be booked', code: 'VENUE_UNAVAILABLE' });
+      return;
+    }
+    const offersInput: AddonOfferInput[] = catalogOffers.map((offer) => ({
+      id: offer.id,
+      name: offer.name,
+      pricingModel: offer.pricingModel,
+      unitPriceCents: offer.unitPriceCents,
+      minQty: offer.minQty,
+      maxQty: offer.maxQty,
+      cutoffHours: offer.cutoffHours,
+      active: offer.active,
+      stockQty: offer.stockQty,
+      currency: offer.currency,
+      sizes: (offer.sizes ?? []).map((size) => ({
+        id: size.id,
+        name: size.name,
+        priceCents: size.priceCents,
+        active: size.active,
+        stockQty: size.stockQty ?? null,
+      })),
+      toppings: (offer.toppings ?? []).map((topping) => ({
+        id: topping.id,
+        name: topping.name,
+        priceCents: topping.priceCents,
+        maxQty: topping.maxQty,
+        active: topping.active,
+        stockQty: topping.stockQty ?? null,
+      })),
+    }));
+    const reserved = await reservedAddonQuantities((sql, values) => db.query(sql, [...values]), input.venueId, zone, local.date);
+    const reservedSizes = await reservedChoiceQuantities((sql, values) => db.query(sql, [...values]), input.venueId, zone, local.date, 'line_key');
+    const reservedToppings = await reservedChoiceQuantities((sql, values) => db.query(sql, [...values]), input.venueId, zone, local.date, 'topping_key');
+    const priced = quoteAddons({
+      guestCount: input.guestCount,
+      startAt: start,
+      now: new Date(),
+      selections: input.addons ?? [],
+      offers: offersInput,
+      reserved,
+      reservedSizes,
+      reservedToppings,
+    });
+    if (!priced.ok) {
+      res.status(priced.status).json({ success: false, message: priced.message, code: priced.code });
+      return;
+    }
+    const amountCents = packageCents + priced.lines.reduce((sum, line) => sum + line.lineTotalCents, 0);
     return {
       start,
       end,
       durationMinutes: pack.durationMinutes,
+      packageCents,
       amountCents,
       currency: pack.currency,
       venueId: input.venueId,
       packageCode: input.packageCode,
       guestCount: input.guestCount,
       partyRoomId: input.partyRoomId ?? null,
+      zone,
+      serviceDate: local.date,
+      selections: input.addons ?? [],
+      offersInput,
+      lines: priced.lines,
+      offers: priced.offers,
     };
   }
 }
@@ -832,6 +950,11 @@ export function bookingRoutes(
 class SlotTaken extends Error {}
 class HoldExpired extends Error {}
 class HoldMissing extends Error {}
+class AddonRejected extends Error {
+  constructor(readonly status: number, readonly code: string, message: string) {
+    super(message);
+  }
+}
 
 async function slotBusy(
   query: (sql: string, values: readonly unknown[]) => Promise<{ rows: unknown[] }>,
@@ -890,6 +1013,110 @@ async function recordStatus(db: Postgres, input: {
      VALUES($1,$2,$3,$4,$5,$6,$7)`,
     [input.bookingId ?? null, input.holdId ?? null, input.fromStatus ?? null, input.toStatus, input.reason ?? null, input.actorId ?? null, input.actorRole ?? null],
   );
+}
+
+type SqlQuery = (sql: string, values: readonly unknown[]) => Promise<{ rows: unknown[] }>;
+
+async function reservedAddonQuantities(query: SqlQuery, venueId: string, timeZone: string, serviceDate: string) {
+  const result = await query(
+    `SELECT addon_id, COALESCE(SUM(quantity), 0)::int AS quantity
+     FROM (
+       SELECT a.addon_id, a.quantity
+       FROM party_hold_addons a
+       JOIN party_holds h ON h.id = a.hold_id
+       WHERE h.venue_id=$1 AND h.booking_id IS NULL AND h.expires_at > now()
+         AND (h.start_at AT TIME ZONE $2)::date = $3::date
+       UNION ALL
+       SELECT a.addon_id, a.quantity
+       FROM booking_addons a
+       JOIN bookings b ON b.id = a.booking_id
+       WHERE b.venue_id=$1
+         AND b.status NOT IN ('CANCELLED', 'PAYMENT_FAILED', 'EXPIRED')
+         AND (
+           b.status <> 'PENDING_PAYMENT'
+           OR COALESCE(GREATEST(b.hold_expires_at, b.payment_deadline_at), b.created_at + interval '10 minutes') > now()
+         )
+         AND (b.start_at AT TIME ZONE $2)::date = $3::date
+     ) used
+     GROUP BY addon_id`,
+    [venueId, timeZone, serviceDate],
+  );
+  const reserved = new Map<string, number>();
+  for (const row of result.rows as Array<{ addon_id: string; quantity: number }>) {
+    reserved.set(String(row.addon_id), Number(row.quantity));
+  }
+  return reserved;
+}
+
+async function insertHoldAddons(query: SqlQuery, holdId: string, lines: QuotedAddonLine[]) {
+  for (const line of lines) {
+    await query(
+      `INSERT INTO party_hold_addons(
+         hold_id, addon_id, line_key, name, pricing_model, unit_price_cents, quantity, guest_count, line_total_cents, currency
+       ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+      [holdId, line.addonId, line.lineKey, line.name, line.pricingModel, line.unitPriceCents, line.quantity, line.guestCount, line.lineTotalCents, line.currency],
+    );
+    for (const topping of line.toppings) {
+      await query(
+        `INSERT INTO party_hold_toppings(hold_id, line_key, topping_key, quantity) VALUES($1,$2,$3,$4)`,
+        [holdId, line.lineKey, topping.key, topping.quantity],
+      );
+    }
+  }
+}
+
+async function reservedChoiceQuantities(
+  query: SqlQuery,
+  venueId: string,
+  timeZone: string,
+  serviceDate: string,
+  column: 'line_key' | 'topping_key',
+) {
+  const holdTable = column === 'line_key' ? 'party_hold_addons' : 'party_hold_toppings';
+  const bookingTable = column === 'line_key' ? 'booking_addons' : 'booking_toppings';
+  const result = await query(
+    `SELECT ${column} AS key, COALESCE(SUM(quantity), 0)::int AS quantity
+     FROM (
+       SELECT a.${column}, a.quantity
+       FROM ${holdTable} a
+       JOIN party_holds h ON h.id = a.hold_id
+       WHERE h.venue_id=$1 AND h.booking_id IS NULL AND h.expires_at > now()
+         AND (h.start_at AT TIME ZONE $2)::date = $3::date
+       UNION ALL
+       SELECT a.${column}, a.quantity
+       FROM ${bookingTable} a
+       JOIN bookings b ON b.id = a.booking_id
+       WHERE b.venue_id=$1
+         AND b.status NOT IN ('CANCELLED', 'PAYMENT_FAILED', 'EXPIRED')
+         AND (
+           b.status <> 'PENDING_PAYMENT'
+           OR COALESCE(GREATEST(b.hold_expires_at, b.payment_deadline_at), b.created_at + interval '10 minutes') > now()
+         )
+         AND (b.start_at AT TIME ZONE $2)::date = $3::date
+     ) used
+     GROUP BY ${column}`,
+    [venueId, timeZone, serviceDate],
+  );
+  const reserved = new Map<string, number>();
+  for (const row of result.rows as Array<{ key: string; quantity: number }>) {
+    reserved.set(String(row.key), Number(row.quantity));
+  }
+  return reserved;
+}
+
+async function attachAddonLines(db: Postgres, rows: Array<Record<string, unknown>>) {
+  if (rows.length === 0) return rows;
+  const lines = (await db.query(
+    `SELECT booking_id, addon_id AS "addonId", name, pricing_model AS "pricingModel",
+            unit_price_cents AS "unitPriceCents", quantity, guest_count AS "guestCount",
+            line_total_cents AS "lineTotalCents", currency
+     FROM booking_addons WHERE booking_id = ANY($1::uuid[])`,
+    [rows.map((row) => String(row.id))],
+  )).rows as Array<Record<string, unknown> & { booking_id: string }>;
+  return rows.map((row) => ({
+    ...row,
+    addons: lines.filter((line) => line.booking_id === row.id).map(({ booking_id: _id, ...line }) => line),
+  }));
 }
 
 async function holdMinutes(parties?: PartyCatalog) {

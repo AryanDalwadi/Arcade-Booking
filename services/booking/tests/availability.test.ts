@@ -61,6 +61,7 @@ function catalog(overrides: Partial<PartyCatalog> = {}): PartyCatalog {
     blackouts: vi.fn(async () => []),
     rooms: vi.fn(async () => []),
     rules: vi.fn(async () => ({ holdMinutes: 10, paymentGraceMinutes: 10, minGuests: 10, slotMinutes: 60, refundPolicy: '' })),
+    venueAddons: vi.fn(async () => []),
     ...overrides,
   };
 }

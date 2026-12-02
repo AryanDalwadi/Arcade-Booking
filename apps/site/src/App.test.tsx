@@ -130,7 +130,9 @@ describe('public site', () => {
     };
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
-      const data = url.includes('/party-availability')
+      const data = url.includes('/addons')
+        ? []
+        : url.includes('/party-availability')
         ? {
           timezone: 'Asia/Kolkata',
           days: [{

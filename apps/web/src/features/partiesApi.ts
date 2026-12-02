@@ -1,4 +1,4 @@
-import type { ApiSuccess, BookingRules, CreateInclusion, CreatePackageTemplate, CreatePartyRoom, CreatePartyType, CreateVenue, CreateVenueBlackout, Inclusion, PackageTemplate, PartyRoom, PartyType, UpdateInclusion, UpdatePackageTemplate, UpdatePartyType, UpdateVenue, UpdateVenuePackage, Venue, VenueBlackout, VenueHour, VenuePackage } from '@arcade/contracts';
+import type { AddonCategory, ApiSuccess, BookingRules, CreateAddonCategory, CreateInclusion, CreatePackageTemplate, CreatePartyAddon, CreatePartyRoom, CreatePartyType, CreateVenue, CreateVenueBlackout, Inclusion, PackageTemplate, PartyAddon, PartyRoom, PartyType, ReplaceVenueAddons, UpdateAddonCategory, UpdateInclusion, UpdatePackageTemplate, UpdatePartyAddon, UpdatePartyType, UpdateVenue, UpdateVenuePackage, Venue, VenueAddonOffer, VenueBlackout, VenueHour, VenuePackage } from '@arcade/contracts';
 import { api } from '../api';
 
 const catalog = '/api/catalog';
@@ -76,6 +76,34 @@ export const deleteRoom = (venueId: string, roomId: string) => api<undefined>(`$
 
 export const listHours = (venueId: string) => data<VenueHour[]>(`${catalog}/venues/${venueId}/hours`);
 export const saveHours = (venueId: string, body: VenueHour[]) => data<VenueHour[]>(`${catalog}/venues/${venueId}/hours`, {
+  method: 'PUT',
+  body: JSON.stringify(body),
+});
+
+export const listAddonCategories = () => data<AddonCategory[]>(`${catalog}/addon-categories`);
+export const createAddonCategory = (body: CreateAddonCategory) => data<AddonCategory>(`${catalog}/addon-categories`, {
+  method: 'POST',
+  body: JSON.stringify(body),
+});
+export const updateAddonCategory = (id: string, body: UpdateAddonCategory) => data<AddonCategory>(`${catalog}/addon-categories/${id}`, {
+  method: 'PATCH',
+  body: JSON.stringify(body),
+});
+export const deleteAddonCategory = (id: string) => api<undefined>(`${catalog}/addon-categories/${id}`, { method: 'DELETE' });
+
+export const listAddons = () => data<PartyAddon[]>(`${catalog}/addons`);
+export const createAddon = (body: CreatePartyAddon) => data<PartyAddon>(`${catalog}/addons`, {
+  method: 'POST',
+  body: JSON.stringify(body),
+});
+export const updateAddon = (id: string, body: UpdatePartyAddon) => data<PartyAddon>(`${catalog}/addons/${id}`, {
+  method: 'PATCH',
+  body: JSON.stringify(body),
+});
+export const deleteAddon = (id: string) => api<undefined>(`${catalog}/addons/${id}`, { method: 'DELETE' });
+
+export const listVenueAddons = (venueId: string) => data<VenueAddonOffer[]>(`${catalog}/venues/${venueId}/addons`);
+export const saveVenueAddons = (venueId: string, body: ReplaceVenueAddons) => data<{ venueId: string; count: number }>(`${catalog}/venues/${venueId}/addons`, {
   method: 'PUT',
   body: JSON.stringify(body),
 });

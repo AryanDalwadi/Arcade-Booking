@@ -5,6 +5,7 @@ import {
   bookingRulesSchema,
   venueBlackoutSchema,
   venueHourSchema,
+  venueAddonOfferSchema,
   venuePackageSchema,
   venueSchema,
   type ApiSuccess,
@@ -12,6 +13,7 @@ import {
   type MachineQuote,
   type PartyRoom,
   type Venue,
+  type VenueAddonOffer,
   type VenueBlackout,
   type VenueHour,
   type VenuePackage,
@@ -28,6 +30,7 @@ export interface PartyCatalog {
   blackouts(venueId: string): Promise<VenueBlackout[]>;
   rooms(venueId: string): Promise<PartyRoom[]>;
   rules(): Promise<BookingRules>;
+  venueAddons(venueId: string): Promise<VenueAddonOffer[]>;
 }
 
 export class CatalogClient implements QuoteProvider {
@@ -62,6 +65,10 @@ export class CatalogClient implements QuoteProvider {
 
   rooms(venueId: string) {
     return this.read(`/v1/venues/${encodeURIComponent(venueId)}/rooms`, z.array(partyRoomSchema));
+  }
+
+  venueAddons(venueId: string) {
+    return this.read(`/v1/venues/${encodeURIComponent(venueId)}/addons`, z.array(venueAddonOfferSchema));
   }
 
   rules() {

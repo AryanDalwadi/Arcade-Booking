@@ -7,6 +7,7 @@ import { BookingRulesPage } from './pages/BookingRulesPage';
 import { CatalogPage } from './pages/CatalogPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { ForbiddenPage } from './pages/ForbiddenPage';
+import { AddonsPage } from './pages/AddonsPage';
 import { InclusionsPage } from './pages/InclusionsPage';
 import { MenuRightsPage } from './pages/MenuRightsPage';
 import { MenusPage } from './pages/MenusPage';
@@ -53,6 +54,7 @@ export default function App() {
         <Route path="venues" element={<VenuesPage />} />
         <Route path="party-types" element={<PartyTypesPage />} />
         <Route path="inclusions" element={<InclusionsPage />} />
+        <Route path="addons" element={<AddonsPage />} />
         <Route path="package-defaults" element={<PackageDefaultsPage />} />
         <Route path="booking-rules" element={<BookingRulesPage />} />
         <Route path="bookings" element={<BookingsPage portal="admin" />} />

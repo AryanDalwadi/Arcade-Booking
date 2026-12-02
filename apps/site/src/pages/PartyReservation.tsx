@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import type { BookingRules, Inclusion, PackageTemplate, PartyAvailability, Venue, VenuePackage } from '@arcade/contracts';
+import type { BookingRules, Inclusion, PackageTemplate, PartyAddonLine, PartyAvailability, PartyQuote, Venue, VenueAddonOffer, VenuePackage } from '@arcade/contracts';
 import { api } from '../api';
 import { useAuth } from '../auth';
 import { formatMoney } from '../money';
@@ -10,7 +10,7 @@ const contactKey = 'arcade.site.partyContact';
 const gateway = import.meta.env.VITE_API_GATEWAY_URL || 'http://localhost:4000';
 const liveHoldIds = new Set<string>();
 type Step = 'choose' | 'info' | 'review';
-type PartyHold = { id: string; token: string; expiresAt: string };
+type PartyHold = { id: string; token: string; expiresAt: string; amountCents?: number; currency?: string; lines?: PartyAddonLine[] };
 type AvailabilityDay = PartyAvailability['days'][number];
 
 type Pack = PackageTemplate | VenuePackage;
@@ -25,6 +25,10 @@ export function PartyReservation() {
   const [availability, setAvailability] = useState<AvailabilityDay[]>([]);
   const [availabilityNote, setAvailabilityNote] = useState('');
   const [availabilityReady, setAvailabilityReady] = useState(false);
+  const [addonOffers, setAddonOffers] = useState<VenueAddonOffer[]>([]);
+  const [chosenAddons, setChosenAddons] = useState<AddonChoice[]>([]);
+  const [quote, setQuote] = useState<PartyQuote | null>(null);
+  const [quoteNote, setQuoteNote] = useState('');
   const [venueId, setVenueId] = useState(params.get('venue') ?? '');
   const [packageCode, setPackageCode] = useState(params.get('package') ?? '');
   const [guests, setGuests] = useState(0);
@@ -169,6 +173,54 @@ export function PartyReservation() {
   }, [venueId, packageCode, month.from, month.to, step]);
 
   useEffect(() => {
+    if (!venueId) {
+      setAddonOffers([]);
+      setChosenAddons([]);
+      return;
+    }
+    api<VenueAddonOffer[]>(`/api/catalog/venues/${venueId}/addons`)
+      .then((rows) => {
+        setAddonOffers(rows);
+        setChosenAddons((current) => current.filter((item) => rows.some((offer) => offer.id === item.addonId)));
+      })
+      .catch(() => setAddonOffers([]));
+  }, [venueId]);
+
+  const addonKey = chosenAddons.map((item) => `${item.addonId}:${item.quantity}:${item.sizeId ?? ''}:${(item.toppings ?? []).map((topping) => `${topping.toppingId}x${topping.quantity}`).join(',')}`).join('|');
+  useEffect(() => {
+    if (!venue || !selected || !day || !time || guests < 1) {
+      setQuote(null);
+      setQuoteNote('');
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      api<PartyQuote>('/api/booking/party-quote', {
+        method: 'POST',
+        body: JSON.stringify({
+          venueId: venue.id,
+          packageCode: selected.code,
+          guestCount: guests,
+          startAt: zonedStart(day, time, venue.timezone || 'Asia/Kolkata'),
+          addons: chosenAddons,
+        }),
+      }).then((next) => {
+        if (cancelled) return;
+        setQuote(next);
+        setQuoteNote('');
+      }).catch((reason: Error) => {
+        if (cancelled) return;
+        setQuote(null);
+        setQuoteNote(reason.message);
+      });
+    }, 250);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [venue, selected, day, time, guests, addonKey]);
+
+  useEffect(() => {
     if (!selectedDay || !time) return;
     const slot = selectedDay.slots.find((item) => item.clock === time);
     if (slot && slot.state !== 'AVAILABLE') setTime('');
@@ -182,6 +234,54 @@ export function PartyReservation() {
   }, [day, now.date]);
 
   const total = selected ? selected.pricePerPersonCents * guests : 0;
+
+  function changeAddon(offer: VenueAddonOffer, quantity: number) {
+    setChosenAddons((current) => {
+      const previous = current.find((item) => item.addonId === offer.id && !item.sizeId);
+      const rest = current.filter((item) => !(item.addonId === offer.id && !item.sizeId));
+      if (quantity <= 0) return rest;
+      const capped = offer.pricingModel === 'PER_UNIT'
+        ? Math.min(offer.maxQty, Math.max(offer.minQty, quantity))
+        : 1;
+      return [...rest, { addonId: offer.id, quantity: capped, toppings: previous?.toppings ?? [] }];
+    });
+  }
+
+  function setSizeQuantity(offer: VenueAddonOffer, sizeId: string, quantity: number) {
+    setChosenAddons((current) => {
+      const previous = current.find((item) => item.addonId === offer.id && item.sizeId === sizeId);
+      const rest = current.filter((item) => !(item.addonId === offer.id && item.sizeId === sizeId));
+      if (quantity <= 0) return rest;
+      const max = offer.pricingModel === 'PER_UNIT' ? offer.maxQty : 20;
+      return [...rest, { addonId: offer.id, quantity: Math.min(max, quantity), sizeId, toppings: previous?.toppings ?? [] }];
+    });
+  }
+
+  function changeTopping(offer: VenueAddonOffer, toppingId: string, quantity: number, sizeId?: string) {
+    setChosenAddons((current) => current.map((item) => {
+      if (item.addonId !== offer.id || item.sizeId !== sizeId) return item;
+      const topping = offer.toppings.find((choice) => choice.id === toppingId);
+      const capped = Math.min(topping?.maxQty ?? 1, Math.max(0, quantity));
+      const toppings = (item.toppings ?? []).filter((choice) => choice.toppingId !== toppingId);
+      return { ...item, toppings: capped > 0 ? [...toppings, { toppingId, quantity: capped }] : toppings };
+    }));
+  }
+
+  function toppingRoom(topping: { id: string; name: string; maxQty: number }, current: number, skip?: { addonId: string; sizeId?: string }) {
+    const key = topping.name.trim().toLowerCase();
+    const usedElsewhere = chosenAddons.reduce((sum, item) => {
+      if (skip && item.addonId === skip.addonId && item.sizeId === skip.sizeId) return sum;
+      const row = addonOffers.find((offer) => offer.id === item.addonId);
+      return sum + (item.toppings ?? []).reduce((inner, choice) => {
+        const match = row?.toppings.find((candidate) => candidate.id === choice.toppingId);
+        return match && match.name.trim().toLowerCase() === key ? inner + choice.quantity : inner;
+      }, 0);
+    }, 0);
+    const remaining = quote?.offers.flatMap((offer) => offer.toppings).find((item) => item.toppingId === topping.id)?.remaining;
+    const room = remaining == null ? topping.maxQty : Math.max(0, remaining - usedElsewhere);
+    return Math.min(topping.maxQty, Math.max(current, room));
+  }
+
   const inclusionNames = inclusions.filter((item) => selected?.inclusionIds.includes(item.id));
 
   function openInformation(event: FormEvent<HTMLFormElement>) {
@@ -214,6 +314,7 @@ export function PartyReservation() {
           packageCode: selected.code,
           guestCount: guests,
           startAt: zonedStart(day, time, venue.timezone || 'Asia/Kolkata'),
+          addons: chosenAddons,
           ...(email ? { customerEmail: email } : {}),
         }),
       });
@@ -364,6 +465,13 @@ export function PartyReservation() {
             <dt className="text-muted">Date</dt><dd className="font-semibold">{longDate(day)}</dd>
             <dt className="text-muted">Time</dt><dd className="font-semibold">{clockLabel(time)} - {clockLabel(end)}</dd>
             <dt className="text-muted">Party details</dt><dd className="font-semibold">{guests} x {selected.name}</dd>
+            {(hold?.lines ?? []).map((line) => (
+              <span key={`${line.addonId}:${line.name}`} className="contents">
+                <dt className="text-muted">{line.name}</dt>
+                <dd>{line.quantity} × {formatMoney(line.unitPriceCents, line.currency)} · {formatMoney(line.lineTotalCents, line.currency)}</dd>
+              </span>
+            ))}
+            <dt className="text-muted">Total</dt><dd className="font-semibold">{formatMoney(hold?.amountCents ?? total, hold?.currency || selected.currency)}</dd>
             {honorName && <><dt className="text-muted">Guest of honor</dt><dd>{honorName}{honorAge ? `, age ${honorAge}` : ''}</dd></>}
           </dl>
           {refundPolicy && (
@@ -516,6 +624,125 @@ export function PartyReservation() {
           )}
         </section>
 
+        {addonOffers.length > 0 && (
+          <section>
+            <h2 className="font-display text-xl">Add extras</h2>
+            <p className="mt-1 text-sm text-muted">Optional. The price updates from the venue before you continue.</p>
+            <div className="mt-3 space-y-6">
+              {groupAddons(addonOffers).map((group) => (
+                <div key={group.category}>
+                  <h3 className="text-sm font-semibold text-muted">{group.category}</h3>
+                  <div className="mt-2 grid gap-3">
+                    {group.items.map((offer) => {
+                      const chosen = chosenAddons.find((item) => item.addonId === offer.id && !item.sizeId);
+                      const availability = quote?.offers.find((item) => item.addonId === offer.id);
+                      const blocked = Boolean(availability?.reason) && !chosenAddons.some((item) => item.addonId === offer.id);
+                      return (
+                        <article key={offer.id} className="rounded-2xl border border-line p-4">
+                          <div className="flex gap-3">
+                            {offer.imageUrl && <img src={offer.imageUrl} alt="" className="size-16 rounded-xl object-cover" />}
+                            <div className="min-w-0 flex-1">
+                              <p className="font-semibold">{offer.name}</p>
+                              <p className="text-sm text-mint">{addonPriceSentence(offer)}</p>
+                              {offer.description && <p className="mt-1 text-sm text-muted">{offer.description}</p>}
+                              {availability?.reason && <p className="mt-1 text-sm text-warn">{availability.reason}</p>}
+                              {availability && availability.remaining !== null && !availability.reason && (
+                                <p className="mt-1 text-xs text-muted">{availability.remaining} left that day</p>
+                              )}
+                            </div>
+                          </div>
+                          {(offer.sizes ?? []).length > 0 && (
+                            <div className="mt-3 grid gap-3">
+                              {offer.sizes.map((size) => {
+                                const picked = chosenAddons.find((item) => item.addonId === offer.id && item.sizeId === size.id);
+                                const quantity = picked?.quantity ?? 0;
+                                const max = offer.pricingModel === 'PER_UNIT' ? offer.maxQty : 20;
+                                const sizeLeft = availability?.sizes.find((item) => item.sizeId === size.id)?.remaining;
+                                const otherSizes = chosenAddons.filter((item) => item.addonId === offer.id && item.sizeId !== size.id).reduce((sum, item) => sum + item.quantity, 0);
+                                const pizzaRoom = availability?.remaining == null ? max : Math.max(0, availability.remaining - otherSizes);
+                                const cap = Math.min(max, pizzaRoom, sizeLeft ?? max);
+                                return (
+                                  <div key={size.id}>
+                                    <div className="flex items-center justify-between gap-3 text-sm">
+                                      <span>{size.name} · {formatMoney(size.priceCents, offer.currency)}{sizeLeft != null ? ` · ${sizeLeft} left` : ''}</span>
+                                      <span className="flex items-center gap-2">
+                                        <button type="button" className="rounded-lg border border-line px-3 py-1 disabled:text-muted" disabled={blocked || !day || !time} onClick={() => setSizeQuantity(offer, size.id, quantity - 1)}>-</button>
+                                        <span className="min-w-6 text-center">{quantity}</span>
+                                        <button type="button" className="rounded-lg border border-line px-3 py-1 disabled:text-muted" disabled={blocked || !day || !time || quantity >= cap} onClick={() => setSizeQuantity(offer, size.id, quantity + 1)}>+</button>
+                                      </span>
+                                    </div>
+                                    {picked && (offer.toppings ?? []).length > 0 && (
+                                      <div className="mt-2 grid gap-2 pl-3">
+                                        {offer.toppings.map((topping) => {
+                                          const extra = picked.toppings?.find((item) => item.toppingId === topping.id);
+                                          const toppingCap = toppingRoom(topping, extra?.quantity ?? 0, { addonId: offer.id, sizeId: size.id });
+                                          const left = availability?.toppings.find((item) => item.toppingId === topping.id)?.remaining;
+                                          return (
+                                            <div key={topping.id} className="flex items-center justify-between gap-3 text-sm text-muted">
+                                              <span>{topping.name} · {formatMoney(topping.priceCents, offer.currency)}{left != null ? ` · ${left} left` : ''}</span>
+                                              <span className="flex items-center gap-2">
+                                                <button type="button" className="rounded-lg border border-line px-3 py-1" onClick={() => changeTopping(offer, topping.id, (extra?.quantity ?? 0) - 1, size.id)}>-</button>
+                                                <span className="min-w-6 text-center text-ink">{extra?.quantity ?? 0}</span>
+                                                <button type="button" className="rounded-lg border border-line px-3 py-1 disabled:text-muted" disabled={(extra?.quantity ?? 0) >= toppingCap} onClick={() => changeTopping(offer, topping.id, (extra?.quantity ?? 0) + 1, size.id)}>+</button>
+                                              </span>
+                                            </div>
+                                          );
+                                        })}
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                          <div className="mt-3 flex items-center gap-2">
+                            {!chosen && (offer.sizes ?? []).length === 0 && (
+                              <button type="button" disabled={blocked || !day || !time} onClick={() => changeAddon(offer, offer.minQty)} className="rounded-full border border-line px-4 py-2 text-sm font-semibold disabled:text-muted">
+                                Add
+                              </button>
+                            )}
+                            {chosen && offer.pricingModel === 'PER_UNIT' && (
+                              <>
+                                <button type="button" className="rounded-lg border border-line px-3 py-1" onClick={() => changeAddon(offer, chosen.quantity - 1)}>-</button>
+                                <span className="min-w-6 text-center text-sm">{chosen.quantity}</span>
+                                <button type="button" className="rounded-lg border border-line px-3 py-1" onClick={() => changeAddon(offer, chosen.quantity + 1)}>+</button>
+                              </>
+                            )}
+                            {chosen && (
+                              <button type="button" className="text-sm text-muted underline" onClick={() => changeAddon(offer, 0)}>Remove</button>
+                            )}
+                          </div>
+                          {chosen && (offer.sizes ?? []).length === 0 && (offer.toppings ?? []).length > 0 && (
+                            <div className="mt-3 grid gap-2">
+                              <p className="text-sm text-muted">Toppings</p>
+                              {offer.toppings.map((topping) => {
+                                const picked = chosen.toppings?.find((item) => item.toppingId === topping.id);
+                                const toppingCap = toppingRoom(topping, picked?.quantity ?? 0);
+                                const left = availability?.toppings.find((item) => item.toppingId === topping.id)?.remaining;
+                                return (
+                                  <div key={topping.id} className="flex items-center justify-between gap-3 text-sm">
+                                    <span>{topping.name} · {formatMoney(topping.priceCents, offer.currency)}{left != null ? ` · ${left} left` : ''}</span>
+                                    <span className="flex items-center gap-2">
+                                      <button type="button" className="rounded-lg border border-line px-3 py-1" onClick={() => changeTopping(offer, topping.id, (picked?.quantity ?? 0) - 1)}>-</button>
+                                      <span className="min-w-6 text-center">{picked?.quantity ?? 0}</span>
+                                      <button type="button" className="rounded-lg border border-line px-3 py-1 disabled:text-muted" disabled={(picked?.quantity ?? 0) >= toppingCap} onClick={() => changeTopping(offer, topping.id, (picked?.quantity ?? 0) + 1)}>+</button>
+                                    </span>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </article>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+            {quoteNote && <p className="mt-3 text-sm text-warn">{quoteNote}</p>}
+          </section>
+        )}
+
         <section className="grid gap-4 md:grid-cols-2">
           <h2 className="font-display text-xl md:col-span-2">Guest of honor</h2>
           <label className="text-sm">Name
@@ -534,8 +761,9 @@ export function PartyReservation() {
         </label>
 
         {error && <p className="text-sm text-danger">{error}</p>}
+        {quoteNote && addonOffers.length === 0 && <p className="text-sm text-warn">{quoteNote}</p>}
         <div className="flex justify-end">
-          <button type="submit" disabled={!selected || !day || !time} className="rounded-full bg-mint px-6 py-3 font-semibold text-mint-ink">
+          <button type="submit" disabled={!selected || !day || !time || !quote || Boolean(quoteNote)} className="rounded-full bg-mint px-6 py-3 font-semibold text-mint-ink">
             Continue
           </button>
         </div>
@@ -566,11 +794,17 @@ export function PartyReservation() {
           {notes && <div><dt className="text-muted">Notes</dt><dd>{notes}</dd></div>}
           <div className="flex justify-between border-t border-line pt-3">
             <span>Package</span>
-            <span>{selected ? formatMoney(total, selected.currency) : '—'}</span>
+            <span>{selected ? formatMoney(quote?.packageCents ?? total, selected.currency) : '—'}</span>
           </div>
+          {(quote?.lines ?? []).map((line) => (
+            <div key={`${line.addonId}:${line.name}`} className="flex justify-between gap-3">
+              <span>{line.name}{line.quantity > 1 ? ` × ${line.quantity}` : ''}</span>
+              <span>{formatMoney(line.lineTotalCents, line.currency)}</span>
+            </div>
+          ))}
           <div className="flex justify-between font-display text-xl">
             <span>Total price</span>
-            <span className="text-mint">{selected ? formatMoney(total, selected.currency) : '—'}</span>
+            <span className="text-mint">{selected ? formatMoney(quote?.amountCents ?? total, selected.currency) : '—'}</span>
           </div>
         </dl>
         <button type="button" className="mt-4 text-sm text-muted" onClick={() => setDetailsOpen((open) => !open)}>
@@ -770,6 +1004,33 @@ function zoneOffset(date: Date, timeZone: string) {
   const read = (type: string) => Number(parts.find((part) => part.type === type)?.value ?? 0);
   const asUtc = Date.UTC(read('year'), read('month') - 1, read('day'), read('hour'), read('minute'), read('second'));
   return asUtc - date.getTime();
+}
+
+function groupAddons(offers: VenueAddonOffer[]) {
+  const groups = new Map<string, VenueAddonOffer[]>();
+  for (const offer of offers) {
+    const items = groups.get(offer.categoryName) ?? [];
+    items.push(offer);
+    groups.set(offer.categoryName, items);
+  }
+  return [...groups.entries()].map(([category, items]) => ({ category, items }));
+}
+
+type AddonChoice = {
+  addonId: string;
+  quantity: number;
+  sizeId?: string;
+  toppings?: Array<{ toppingId: string; quantity: number }>;
+};
+
+function addonPriceSentence(offer: VenueAddonOffer) {
+  if ((offer.sizes ?? []).length > 0) {
+    return offer.sizes.map((size) => `${size.name} ${formatMoney(size.priceCents, offer.currency)}`).join(' · ');
+  }
+  const money = formatMoney(offer.unitPriceCents, offer.currency);
+  if (offer.pricingModel === 'PER_GUEST') return `${money} per guest`;
+  if (offer.pricingModel === 'PER_UNIT') return `${money} per ${offer.unitLabel || 'unit'}`;
+  return `${money} per booking`;
 }
 
 function clockLabel(clock: string) {

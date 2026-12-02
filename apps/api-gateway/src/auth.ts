@@ -8,7 +8,7 @@ const publicPaths = new Set([
   '/api/payment/webhooks/razorpay',
 ]);
 
-const publicCatalogRead = /^\/api\/catalog\/(?:venues(?:\/slug\/[^/]+|\/[^/]+(?:\/(?:hours|rooms|packages|blackouts))?|)|party-types|inclusions|package-templates|booking-rules|machines(?:\/[^/]+\/(?:quote|units|downtime))?)$/;
+const publicCatalogRead = /^\/api\/catalog\/(?:venues(?:\/slug\/[^/]+|\/[^/]+(?:\/(?:hours|rooms|packages|blackouts|addons))?|)|party-types|inclusions|package-templates|booking-rules|addon-categories|addons|machines(?:\/[^/]+\/(?:quote|units|downtime))?)$/;
 const publicPartySlots = /^\/api\/booking\/party-(?:slots|availability)$/;
 const publicPartyHold = /^\/api\/booking\/party-holds(?:\/[^/]+\/release)?$/;
 const publicInventoryRead = /^\/api\/inventory\/machines\/[^/]+\/calendar$/;
@@ -19,6 +19,7 @@ export function isPublicInventoryRead(method: string, path: string): boolean {
 
 function isPublicPartyAccess(method: string, path: string): boolean {
   if (method === 'GET' && publicPartySlots.test(path)) return true;
+  if (method === 'POST' && path === '/api/booking/party-quote') return true;
   return method === 'POST' && publicPartyHold.test(path);
 }
 

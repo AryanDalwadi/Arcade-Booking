@@ -27,6 +27,7 @@ import {
 } from '@arcade/contracts';
 import { hasAnyRole, requireAnyRole } from '@arcade/service-auth';
 import { Postgres } from '../adapters/postgres';
+import { registerAddonRoutes } from './addons';
 
 type Sql = {
   query<T extends QueryResultRow = QueryResultRow>(
@@ -657,6 +658,7 @@ export function partyRoutes(db: Postgres): Router {
     return res.status(204).send();
   });
 
+  registerAddonRoutes(router, db, staff, isStaff);
   return router;
 }
 

@@ -23,12 +23,21 @@ const initialState: BookingState = {
   mutationError: null,
 };
 
+export type BookingAddonLine = {
+  addonId: string;
+  name: string;
+  quantity: number;
+  lineTotalCents: number;
+  currency: string;
+};
+
 export type BookingListItem = Omit<Booking, 'machineId'> & {
   machineId: string | null;
   venueId: string | null;
   packageCode: string | null;
   guestCount: number | null;
   paymentStatus?: 'PENDING' | 'COMPLETED' | 'FAILED';
+  addons?: BookingAddonLine[];
 };
 
 type BookingWire = Partial<BookingListItem> & {
@@ -42,6 +51,7 @@ type BookingWire = Partial<BookingListItem> & {
   amount_cents?: number;
   created_at?: string;
   payment_status?: string;
+  addons?: BookingAddonLine[];
 };
 
 function paymentStatusOf(value: string | undefined): BookingListItem['paymentStatus'] {
@@ -70,6 +80,7 @@ function normalizeBooking(value: BookingWire): BookingListItem {
     status: value.status as Booking['status'],
     paymentStatus: paymentStatusOf(value.paymentStatus ?? value.payment_status),
     createdAt: new Date(String(value.createdAt ?? value.created_at)).toISOString(),
+    addons: Array.isArray(value.addons) ? value.addons : [],
   };
 }
 

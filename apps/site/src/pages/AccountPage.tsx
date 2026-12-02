@@ -17,6 +17,7 @@ type BookingRow = {
   currency: string;
   status: string;
   paymentStatus?: string;
+  addons: Array<{ name: string; quantity: number }>;
 };
 
 export function AccountPage() {
@@ -62,6 +63,9 @@ export function AccountPage() {
                 {new Date(row.startAt).toLocaleString()} · {row.durationMinutes} min
                 {row.guestCount ? ` · ${row.guestCount} guests` : ''}
               </p>
+              {row.addons.length > 0 && (
+                <p className="mt-1 text-sm text-muted">{row.addons.map((line) => `${line.name} × ${line.quantity}`).join(', ')}</p>
+              )}
               <p className="mt-1 text-sm">{formatMoney(row.amountCents, row.currency)} · {label(row.status)}</p>
             </div>
             {row.status === 'PENDING_PAYMENT' && (
@@ -94,5 +98,12 @@ function normalize(row: Record<string, unknown>): BookingRow {
     currency: String(row.currency),
     status: String(row.status),
     paymentStatus: read('paymentStatus', 'payment_status') ? String(read('paymentStatus', 'payment_status')) : undefined,
+    addons: Array.isArray(row.addons)
+      ? row.addons.flatMap((line) => {
+        if (!line || typeof line !== 'object') return [];
+        const item = line as { name?: unknown; quantity?: unknown };
+        return [{ name: String(item.name ?? ''), quantity: Number(item.quantity ?? 1) }];
+      })
+      : [],
   };
 }

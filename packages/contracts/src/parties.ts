@@ -155,6 +155,24 @@ export const createVenueBlackoutSchema = z.object({
   reason: z.string().trim().max(200).optional(),
 });
 
+export const addonPricingModelSchema = z.enum(['FIXED', 'PER_GUEST', 'PER_UNIT']);
+
+export const partyAddonToppingSelectionSchema = z.object({
+  toppingId: z.uuid(),
+  quantity: z.number().int().min(1).max(20),
+});
+export const partyAddonSelectionSchema = z.object({
+  addonId: z.uuid(),
+  quantity: z.number().int().min(1).max(500),
+  sizeId: z.uuid().optional(),
+  toppings: z.array(partyAddonToppingSelectionSchema).max(20).optional(),
+}).superRefine((value, context) => {
+  const toppingIds = value.toppings?.map((item) => item.toppingId) ?? [];
+  if (new Set(toppingIds).size !== toppingIds.length) {
+    context.addIssue({ code: 'custom', message: 'Each topping can be chosen once', path: ['toppings'] });
+  }
+});
+
 export const createPartyBookingSchema = z.object({
   venueId: z.uuid(),
   packageCode: packageCodeSchema,
@@ -162,6 +180,201 @@ export const createPartyBookingSchema = z.object({
   startAt: z.iso.datetime(),
   partyRoomId: z.uuid().optional(),
   customerEmail: z.email().optional(),
+  addons: z.array(partyAddonSelectionSchema).max(30).optional(),
+}).superRefine((value, context) => {
+  const keys = value.addons?.map((item) => `${item.addonId}:${item.sizeId ?? ''}`) ?? [];
+  if (new Set(keys).size !== keys.length) {
+    context.addIssue({ code: 'custom', message: 'Each size can be chosen once', path: ['addons'] });
+  }
+});
+
+export const addonCategorySchema = z.object({
+  id: z.uuid(),
+  code: z.string(),
+  name: z.string(),
+  sortOrder: z.number().int(),
+  active: z.boolean(),
+});
+export const createAddonCategorySchema = z.object({
+  name: z.string().trim().min(2).max(80),
+  sortOrder: z.number().int().min(0).max(9999).optional(),
+  active: z.boolean().optional(),
+});
+export const updateAddonCategorySchema = z.object({
+  name: z.string().trim().min(2).max(80),
+  sortOrder: z.number().int().min(0).max(9999),
+  active: z.boolean(),
+});
+
+export const addonSizeSchema = z.object({
+  id: z.uuid(),
+  name: z.string(),
+  priceCents: z.number().int().nonnegative(),
+  sortOrder: z.number().int(),
+  active: z.boolean(),
+});
+export const addonToppingSchema = z.object({
+  id: z.uuid(),
+  name: z.string(),
+  priceCents: z.number().int().nonnegative(),
+  maxQty: z.number().int(),
+  sortOrder: z.number().int(),
+  active: z.boolean(),
+});
+export const addonSizeInputSchema = z.object({
+  name: z.string().trim().min(1).max(40),
+  priceCents: z.number().int().nonnegative(),
+  sortOrder: z.number().int().min(0).max(999).optional(),
+});
+export const addonToppingInputSchema = z.object({
+  name: z.string().trim().min(1).max(40),
+  priceCents: z.number().int().nonnegative(),
+  maxQty: z.number().int().min(1).max(20).optional(),
+  sortOrder: z.number().int().min(0).max(999).optional(),
+});
+const addonChoices = {
+  sizes: z.array(addonSizeInputSchema).max(12).optional(),
+  toppings: z.array(addonToppingInputSchema).max(20).optional(),
+};
+
+export const partyAddonSchema = z.object({
+  id: z.uuid(),
+  categoryId: z.uuid(),
+  code: z.string(),
+  name: z.string(),
+  description: z.string(),
+  imageUrl: z.string(),
+  pricingModel: addonPricingModelSchema,
+  unitPriceCents: z.number().int().nonnegative(),
+  currency: z.string(),
+  unitLabel: z.string(),
+  minQty: z.number().int(),
+  maxQty: z.number().int(),
+  cutoffHours: z.number().int(),
+  active: z.boolean(),
+  sizes: z.array(addonSizeSchema).default([]),
+  toppings: z.array(addonToppingSchema).default([]),
+});
+export const createPartyAddonSchema = z.object({
+  categoryId: z.uuid(),
+  name: z.string().trim().min(2).max(80),
+  description: z.string().trim().max(2000).optional(),
+  imageUrl: z.string().trim().max(500).optional(),
+  pricingModel: addonPricingModelSchema,
+  unitPriceCents: z.number().int().nonnegative(),
+  unitLabel: z.string().trim().max(40).optional(),
+  minQty: z.number().int().min(1).max(500).optional(),
+  maxQty: z.number().int().min(1).max(500).optional(),
+  cutoffHours: z.number().int().min(0).max(720).optional(),
+  active: z.boolean().optional(),
+  ...addonChoices,
+}).refine((value) => (value.maxQty ?? value.minQty ?? 1) >= (value.minQty ?? 1), {
+  message: 'Maximum quantity must be at least the minimum',
+}).refine((value) => uniqueChoiceNames(value.sizes ?? []), {
+  message: 'Each size name can be used once',
+}).refine((value) => uniqueChoiceNames(value.toppings ?? []), {
+  message: 'Each topping name can be used once',
+});
+export const updatePartyAddonSchema = z.object({
+  categoryId: z.uuid(),
+  name: z.string().trim().min(2).max(80),
+  description: z.string().trim().max(2000),
+  imageUrl: z.string().trim().max(500),
+  pricingModel: addonPricingModelSchema,
+  unitPriceCents: z.number().int().nonnegative(),
+  unitLabel: z.string().trim().max(40),
+  minQty: z.number().int().min(1).max(500),
+  maxQty: z.number().int().min(1).max(500),
+  cutoffHours: z.number().int().min(0).max(720),
+  active: z.boolean(),
+  ...addonChoices,
+}).refine((value) => value.maxQty >= value.minQty, {
+  message: 'Maximum quantity must be at least the minimum',
+}).refine((value) => value.sizes === undefined || uniqueChoiceNames(value.sizes), {
+  message: 'Each size name can be used once',
+}).refine((value) => value.toppings === undefined || uniqueChoiceNames(value.toppings), {
+  message: 'Each topping name can be used once',
+});
+
+function uniqueChoiceNames(items: Array<{ name: string }>) {
+  const names = items.map((item) => item.name.trim().toLowerCase());
+  return new Set(names).size === names.length;
+}
+
+export const venueAddonSizeSchema = addonSizeSchema.extend({
+  stockQty: z.number().int().nonnegative().nullable(),
+});
+export const venueAddonToppingSchema = addonToppingSchema.extend({
+  stockQty: z.number().int().nonnegative().nullable(),
+});
+
+export const venueAddonOfferSchema = z.object({
+  id: z.uuid(),
+  categoryId: z.uuid(),
+  categoryName: z.string(),
+  code: z.string(),
+  name: z.string(),
+  description: z.string(),
+  imageUrl: z.string(),
+  pricingModel: addonPricingModelSchema,
+  unitPriceCents: z.number().int().nonnegative(),
+  unitLabel: z.string(),
+  minQty: z.number().int(),
+  maxQty: z.number().int(),
+  cutoffHours: z.number().int(),
+  currency: z.string(),
+  stockQty: z.number().int().nonnegative().nullable(),
+  active: z.boolean(),
+  sizes: z.array(venueAddonSizeSchema).default([]),
+  toppings: z.array(venueAddonToppingSchema).default([]),
+});
+export const replaceVenueAddonsSchema = z.object({
+  addons: z.array(z.object({
+    addonId: z.uuid(),
+    priceCents: z.number().int().nonnegative().nullable().optional(),
+    stockQty: z.number().int().nonnegative().nullable().optional(),
+    active: z.boolean().optional(),
+    sizes: z.array(z.object({
+      sizeId: z.uuid(),
+      stockQty: z.number().int().nonnegative().nullable(),
+    })).max(12).optional(),
+  })).max(100),
+  toppings: z.array(z.object({
+    name: z.string().trim().min(1).max(40),
+    stockQty: z.number().int().nonnegative().nullable(),
+  })).max(100).optional(),
+});
+
+export const partyAddonLineSchema = z.object({
+  addonId: z.uuid(),
+  name: z.string(),
+  pricingModel: addonPricingModelSchema,
+  unitPriceCents: z.number().int().nonnegative(),
+  quantity: z.number().int().positive(),
+  guestCount: z.number().int().positive(),
+  lineTotalCents: z.number().int().nonnegative(),
+  currency: z.string().length(3),
+});
+export const partyQuoteSchema = z.object({
+  packageCents: z.number().int().nonnegative(),
+  lines: z.array(partyAddonLineSchema),
+  amountCents: z.number().int().positive(),
+  currency: z.string().length(3),
+  offers: z.array(z.object({
+    addonId: z.uuid(),
+    remaining: z.number().int().nonnegative().nullable(),
+    reason: z.string().nullable(),
+    sizes: z.array(z.object({
+      sizeId: z.uuid(),
+      remaining: z.number().int().nonnegative().nullable(),
+      reason: z.string().nullable(),
+    })).default([]),
+    toppings: z.array(z.object({
+      toppingId: z.uuid(),
+      remaining: z.number().int().nonnegative().nullable(),
+      reason: z.string().nullable(),
+    })).default([]),
+  })),
 });
 
 export const partyStartClocks = ['11:00', '15:00', '19:00'] as const;
@@ -217,6 +430,17 @@ export type UpdatePartyRoom = z.infer<typeof updatePartyRoomSchema>;
 export type VenueHour = z.infer<typeof venueHourSchema>;
 export type VenueBlackout = z.infer<typeof venueBlackoutSchema>;
 export type CreatePartyBooking = z.infer<typeof createPartyBookingSchema>;
+export type AddonPricingModel = z.infer<typeof addonPricingModelSchema>;
+export type AddonCategory = z.infer<typeof addonCategorySchema>;
+export type CreateAddonCategory = z.infer<typeof createAddonCategorySchema>;
+export type UpdateAddonCategory = z.infer<typeof updateAddonCategorySchema>;
+export type PartyAddon = z.infer<typeof partyAddonSchema>;
+export type CreatePartyAddon = z.infer<typeof createPartyAddonSchema>;
+export type UpdatePartyAddon = z.infer<typeof updatePartyAddonSchema>;
+export type VenueAddonOffer = z.infer<typeof venueAddonOfferSchema>;
+export type ReplaceVenueAddons = z.infer<typeof replaceVenueAddonsSchema>;
+export type PartyAddonLine = z.infer<typeof partyAddonLineSchema>;
+export type PartyQuote = z.infer<typeof partyQuoteSchema>;
 export type CreateVenueBlackout = z.infer<typeof createVenueBlackoutSchema>;
 export type BookingRules = z.infer<typeof bookingRulesSchema>;
 export type PartySlotAvailabilityState = z.infer<typeof partySlotAvailabilityStateSchema>;
