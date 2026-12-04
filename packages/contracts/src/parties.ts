@@ -181,6 +181,10 @@ export const createPartyBookingSchema = z.object({
   partyRoomId: z.uuid().optional(),
   customerEmail: z.email().optional(),
   addons: z.array(partyAddonSelectionSchema).max(30).optional(),
+  redeemPoints: z.number().int().nonnegative().max(1_000_000).optional(),
+  couponCents: z.number().int().nonnegative().optional(),
+  replaceHoldId: z.uuid().optional(),
+  replaceHoldToken: z.string().min(16).max(200).optional(),
 }).superRefine((value, context) => {
   const keys = value.addons?.map((item) => `${item.addonId}:${item.sizeId ?? ''}`) ?? [];
   if (new Set(keys).size !== keys.length) {
@@ -359,6 +363,7 @@ export const partyQuoteSchema = z.object({
   packageCents: z.number().int().nonnegative(),
   lines: z.array(partyAddonLineSchema),
   amountCents: z.number().int().positive(),
+  loyaltyDiscountCents: z.number().int().nonnegative().default(0),
   currency: z.string().length(3),
   offers: z.array(z.object({
     addonId: z.uuid(),

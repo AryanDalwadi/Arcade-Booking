@@ -2,10 +2,14 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import {
+  bookingCancelledEventSchema,
+  bookingCompletedEventSchema,
+  bookingConfirmedEventSchema,
   bookingCreatedEventSchema,
   createBookingSchema,
   createPartyBookingSchema,
   updateBookingSchema,
+  eventEnvelopeSchema,
   eventTypes,
   inventoryRejectedEventSchema,
   inventoryReleasedEventSchema,
@@ -22,6 +26,7 @@ import { Postgres } from '../adapters/postgres';
 import { RedisAdapter } from '../adapters/redis';
 import type { PartyCatalog, QuoteProvider } from '../adapters/catalog';
 import type { SlotAvailability } from '../adapters/inventory';
+import { LoyaltyClient, LoyaltyError } from '../adapters/loyalty';
 import { availabilitySpanDays, buildPartyAvailability, type AvailabilityOccupancy } from './availability';
 import { quoteAddons, type AddonOfferInput, type QuotedAddonLine } from './partyAddons';
 import { HOLD_TTL_SECONDS, bookingHoldKeys } from './holds';
@@ -33,7 +38,7 @@ export async function handleBookingEvent(db: Postgres, event: unknown): Promise<
       ? paymentCompletedEventSchema.parse(event)
       : paymentFailedEventSchema.parse(event);
     const paymentStatus = eventType === eventTypes.paymentCompleted ? 'COMPLETED' : 'FAILED';
-    await db.query(
+    const updated = await db.query(
       `UPDATE bookings
        SET payment_status=$2,
            status=CASE
@@ -41,9 +46,16 @@ export async function handleBookingEvent(db: Postgres, event: unknown): Promise<
              WHEN status IN ('PAYMENT_FAILED', 'CANCELLED', 'EXPIRED') THEN status
              ELSE 'CONFIRMED'
            END
-       WHERE id=$1`,
+       WHERE id=$1
+         AND NOT (status='CONFIRMED' AND $2='COMPLETED')
+       RETURNING id, user_id, status, amount_cents, currency, venue_id, package_code,
+                 loyalty_discount_cents, loyalty_redemption_id`,
       [parsed.payload.bookingId, paymentStatus],
     );
+    const row = updated.rows[0] as Record<string, unknown> | undefined;
+    if (!row) return;
+    if (String(row.status) === 'CONFIRMED') await publishConfirmed(db, row, parsed.payload.customerEmail);
+    if (String(row.status) === 'PAYMENT_FAILED') await publishBookingNotice(db, eventTypes.bookingPaymentFailed, row);
     return;
   }
   if (eventType === eventTypes.inventoryReleased) {
@@ -82,7 +94,7 @@ const activeHoldSql = `status NOT IN ('CANCELLED', 'PAYMENT_FAILED', 'EXPIRED')
     OR COALESCE(GREATEST(hold_expires_at, payment_deadline_at), created_at + interval '10 minutes') > now()
   )`;
 
-export async function expireHeldBookings(db: Postgres): Promise<number> {
+export async function expireHeldBookings(db: Postgres, loyalty?: LoyaltyClient): Promise<number> {
   const expired = await db.query(
     `WITH due AS (
        UPDATE bookings
@@ -100,7 +112,17 @@ export async function expireHeldBookings(db: Postgres): Promise<number> {
      SELECT id, 'PENDING_PAYMENT', 'EXPIRED', expired_reason, 'SYSTEM' FROM due
      RETURNING booking_id`,
   );
-  await db.query(`DELETE FROM party_holds WHERE booking_id IS NULL AND expires_at <= now()`);
+  const dropped = await db.query(
+    `DELETE FROM party_holds WHERE booking_id IS NULL AND expires_at <= now() RETURNING loyalty_redemption_id`,
+  );
+  const expiredBookings = await db.query(
+    `SELECT loyalty_redemption_id FROM bookings WHERE id = ANY($1::uuid[]) AND loyalty_redemption_id IS NOT NULL`,
+    [expired.rows.map((row) => (row as { booking_id: string }).booking_id)],
+  );
+  const redemptionIds = [...dropped.rows, ...expiredBookings.rows]
+    .map((row) => (row as { loyalty_redemption_id?: string | null }).loyalty_redemption_id)
+    .filter((id): id is string => Boolean(id));
+  await Promise.all(redemptionIds.map((id) => loyalty?.release(id).catch(() => undefined)));
   return expired.rowCount ?? 0;
 }
 
@@ -110,6 +132,7 @@ export function bookingRoutes(
   quotes: QuoteProvider,
   inventory: SlotAvailability,
   parties?: PartyCatalog,
+  loyalty?: LoyaltyClient,
 ): Router {
   const router = Router();
   router.post('/bookings', requireAuth, async (req, res) => {
@@ -269,8 +292,10 @@ export function bookingRoutes(
         `UPDATE bookings SET status='CANCELLED' WHERE id=$1 RETURNING *`,
         [row.id],
       );
+      await publishBookingNotice(db, eventTypes.bookingCancelled, cancelled.rows[0] as Record<string, unknown>);
       return res.json({ success: true, data: cancelled.rows[0] });
     }
+    if (row.loyalty_redemption_id) await loyalty?.release(String(row.loyalty_redemption_id)).catch(() => undefined);
     await db.query('DELETE FROM bookings WHERE id=$1', [row.id]);
     return res.status(204).send();
   });
@@ -423,12 +448,15 @@ export function bookingRoutes(
     const input = createPartyBookingSchema.parse(req.body);
     const quoted = await quoteParty(res, input);
     if (!quoted) return;
+    const priced = await loyaltyPrice(req, res, loyalty, quoted, input.redeemPoints ?? 0, input.couponCents ?? 0);
+    if (!priced) return;
     res.json({
       success: true,
       data: {
         packageCents: quoted.packageCents,
         lines: quoted.lines,
-        amountCents: quoted.amountCents,
+        amountCents: priced.cashCents,
+        loyaltyDiscountCents: priced.discountCents,
         currency: quoted.currency,
         offers: quoted.offers,
       },
@@ -463,6 +491,33 @@ export function bookingRoutes(
     const quoted = await quoteParty(res, input);
     if (!quoted) return;
     const minutes = await holdMinutes(parties);
+    const requestedPoints = input.redeemPoints ?? 0;
+    if (requestedPoints > 0 && !loyalty) {
+      res.status(503).json({ success: false, message: 'Rewards are unavailable right now', code: 'LOYALTY_UNAVAILABLE' });
+      return;
+    }
+    let placed: { id: string; points: number; discountCents: number; cashCents: number } | null = null;
+    if (requestedPoints > 0 && loyalty) {
+      try {
+        placed = await loyalty.hold({
+          userId: auth.subject,
+          holdId: randomUUID(),
+          holdExpiresAt: new Date(Date.now() + minutes * 60_000).toISOString(),
+          packageCents: quoted.packageCents,
+          addonCents: Math.max(0, quoted.amountCents - quoted.packageCents),
+          packageCode: quoted.packageCode,
+          addonIds: [...new Set(quoted.lines.map((line) => line.addonId))],
+          venueId: quoted.venueId,
+          bookingKind: 'PARTY',
+          redeemPoints: requestedPoints,
+          couponCents: input.couponCents ?? 0,
+        });
+      } catch (error) {
+        const status = error instanceof LoyaltyError ? error.status : 503;
+        res.status(status).json({ success: false, message: error instanceof Error ? error.message : 'Rewards are unavailable right now', code: error instanceof LoyaltyError ? error.code : 'LOYALTY_UNAVAILABLE' });
+        return;
+      }
+    }
     let booking;
     try {
       booking = await db.transaction(async (client) => {
@@ -471,24 +526,31 @@ export function bookingRoutes(
         const inserted = await client.query(
           `INSERT INTO bookings(
              user_id, machine_id, start_at, duration_minutes, amount_cents, currency, status,
-             venue_id, package_code, guest_count, party_room_id, hold_expires_at
-           ) VALUES($1,NULL,$2,$3,$4,$5,'PENDING_PAYMENT',$6,$7,$8,$9, now() + make_interval(mins => $10::integer)) RETURNING *`,
+             venue_id, package_code, guest_count, party_room_id, hold_expires_at,
+             loyalty_discount_cents, loyalty_points, loyalty_redemption_id
+           ) VALUES($1,NULL,$2,$3,$4,$5,'PENDING_PAYMENT',$6,$7,$8,$9, now() + make_interval(mins => $10::integer), $11, $12, $13) RETURNING *`,
           [
             auth.subject,
             quoted.start.toISOString(),
             quoted.durationMinutes,
-            quoted.amountCents,
+            placed?.cashCents ?? quoted.amountCents,
             quoted.currency,
             quoted.venueId,
             quoted.packageCode,
             quoted.guestCount,
             quoted.partyRoomId,
             minutes,
+            placed?.discountCents ?? 0,
+            placed?.points ?? 0,
+            placed?.id ?? null,
           ],
         );
-        return inserted.rows[0];
+        const row = inserted.rows[0] as Record<string, unknown>;
+        if (placed) await loyalty?.attach(placed.id, { bookingId: String(row.id), userId: auth.subject });
+        return row;
       });
     } catch (error) {
+      if (placed) await loyalty?.release(placed.id).catch(() => undefined);
       if (error instanceof SlotTaken) {
         res.status(409).json({ success: false, message: 'That party slot is already booked', code: 'PARTY_SLOT_UNAVAILABLE' });
         return;
@@ -505,10 +567,20 @@ export function bookingRoutes(
     const minutes = await holdMinutes(parties);
     const token = randomBytes(24).toString('hex');
     let hold;
+    let placedId: string | null = null;
     try {
       hold = await db.transaction(async (client) => {
         await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))', [quoted.venueId]);
-        if (await slotBusy((sql, values) => client.query(sql, [...values]), quoted.venueId, quoted.start.toISOString(), quoted.end.toISOString(), quoted.partyRoomId)) throw new SlotTaken();
+        let ignoreHoldId: string | undefined;
+        if (input.replaceHoldId && input.replaceHoldToken) {
+          const owned = await client.query(
+            `SELECT id, start_at FROM party_holds WHERE id=$1 AND token=$2 AND booking_id IS NULL AND venue_id=$3`,
+            [input.replaceHoldId, input.replaceHoldToken, quoted.venueId],
+          );
+          const row = owned.rows[0] as { start_at?: Date | string } | undefined;
+          if (row && Math.abs(new Date(String(row.start_at)).getTime() - quoted.start.getTime()) < 1000) ignoreHoldId = input.replaceHoldId;
+        }
+        if (await slotBusy((sql, values) => client.query(sql, [...values]), quoted.venueId, quoted.start.toISOString(), quoted.end.toISOString(), quoted.partyRoomId, ignoreHoldId)) throw new SlotTaken();
         const query = (sql: string, values: readonly unknown[]) => client.query(sql, [...values]);
         const reserved = await reservedAddonQuantities(query, quoted.venueId, quoted.zone, quoted.serviceDate);
         const reservedSizes = await reservedChoiceQuantities(query, quoted.venueId, quoted.zone, quoted.serviceDate, 'line_key');
@@ -524,12 +596,43 @@ export function bookingRoutes(
           reservedToppings,
         });
         if (!priced.ok) throw new AddonRejected(priced.status, priced.code, priced.message);
-        const amountCents = priced.lines.reduce((sum, line) => sum + line.lineTotalCents, quoted.packageCents);
+        const grossCents = priced.lines.reduce((sum, line) => sum + line.lineTotalCents, quoted.packageCents);
+        const requested = input.redeemPoints ?? 0;
+        const user = readAuthContext(req);
+        if (requested > 0 && !user) throw new LoyaltyError(401, 'UNAUTHORIZED', 'Sign in to use reward points');
+        if (requested > 0 && !loyalty) throw new LoyaltyError(503, 'LOYALTY_UNAVAILABLE', 'Rewards are unavailable right now');
+        let cashCents = grossCents;
+        let discountCents = 0;
+        let points = 0;
+        let redemptionId: string | null = null;
+        if (requested > 0 && user && loyalty) {
+          const held = await loyalty.hold({
+            userId: user.subject,
+            holdId: randomUUID(),
+            holdExpiresAt: new Date(Date.now() + minutes * 60_000).toISOString(),
+            packageCents: quoted.packageCents,
+            addonCents: Math.max(0, grossCents - quoted.packageCents),
+            packageCode: quoted.packageCode,
+            addonIds: [...new Set(priced.lines.map((line) => line.addonId))],
+            venueId: quoted.venueId,
+            bookingKind: 'PARTY',
+            redeemPoints: requested,
+            couponCents: input.couponCents ?? 0,
+          });
+          if (held) {
+            redemptionId = held.id;
+            placedId = held.id;
+            cashCents = held.cashCents;
+            discountCents = held.discountCents;
+            points = held.points;
+          }
+        }
         const inserted = await client.query(
           `INSERT INTO party_holds(
              token, venue_id, package_code, guest_count, party_room_id, start_at,
-             duration_minutes, amount_cents, currency, expires_at
-           ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9, now() + make_interval(mins => $10::integer)) RETURNING id, expires_at`,
+             duration_minutes, amount_cents, currency, expires_at,
+             loyalty_discount_cents, loyalty_points, loyalty_redemption_id
+           ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9, now() + make_interval(mins => $10::integer), $11, $12, $13) RETURNING id, expires_at`,
           [
             token,
             quoted.venueId,
@@ -538,16 +641,24 @@ export function bookingRoutes(
             quoted.partyRoomId,
             quoted.start.toISOString(),
             quoted.durationMinutes,
-            amountCents,
+            cashCents,
             quoted.currency,
             minutes,
+            discountCents,
+            points,
+            redemptionId,
           ],
         );
         const row = inserted.rows[0] as { id: string; expires_at: Date | string };
         await insertHoldAddons((sql, values) => client.query(sql, [...values]), row.id, priced.lines);
-        return { ...row, lines: priced.lines, amountCents };
+        return { ...row, lines: priced.lines, amountCents: cashCents, loyaltyDiscountCents: discountCents, loyaltyPoints: points, redemptionId };
       });
     } catch (error) {
+      if (placedId) await loyalty?.release(placedId).catch(() => undefined);
+      if (error instanceof LoyaltyError) {
+        res.status(error.status).json({ success: false, message: error.message, code: error.code });
+        return;
+      }
       if (error instanceof SlotTaken) {
         res.status(409).json({ success: false, message: 'That time is held. Pick another one.', code: 'PARTY_SLOT_UNAVAILABLE' });
         return;
@@ -565,6 +676,8 @@ export function bookingRoutes(
         token,
         expiresAt: new Date(hold.expires_at).toISOString(),
         amountCents: hold.amountCents,
+        loyaltyDiscountCents: hold.loyaltyDiscountCents,
+        loyaltyPoints: hold.loyaltyPoints,
         currency: quoted.currency,
         lines: hold.lines,
       },
@@ -580,10 +693,12 @@ export function bookingRoutes(
       res.status(400).json({ success: false, message: 'That hold could not be released', code: 'VALIDATION_ERROR' });
       return;
     }
-    await db.query(
-      `DELETE FROM party_holds WHERE id=$1 AND token=$2 AND booking_id IS NULL`,
+    const removed = await db.query(
+      `DELETE FROM party_holds WHERE id=$1 AND token=$2 AND booking_id IS NULL RETURNING loyalty_redemption_id`,
       [id.data, token.data.token],
     );
+    const redemptionId = (removed.rows[0] as { loyalty_redemption_id?: string | null } | undefined)?.loyalty_redemption_id;
+    if (redemptionId) await loyalty?.release(redemptionId).catch(() => undefined);
     res.status(204).send();
   }
 
@@ -611,6 +726,7 @@ export function bookingRoutes(
           if (row.status === 'PAYMENT_FAILED' || row.status === 'CANCELLED' || new Date(String(row.hold_expires_at)) <= new Date()) {
             throw new HoldExpired();
           }
+          if (row.loyalty_redemption_id) await loyalty?.attach(String(row.loyalty_redemption_id), { bookingId: String(row.id), userId: auth.subject });
           return row;
         }
         if (new Date(String(hold.expires_at)) <= new Date()) throw new HoldExpired();
@@ -623,8 +739,9 @@ export function bookingRoutes(
         const inserted = await client.query(
           `INSERT INTO bookings(
              user_id, machine_id, start_at, duration_minutes, amount_cents, currency, status,
-             venue_id, package_code, guest_count, party_room_id, hold_expires_at
-           ) VALUES($1,NULL,$2,$3,$4,$5,'PENDING_PAYMENT',$6,$7,$8,$9,$10) RETURNING *`,
+             venue_id, package_code, guest_count, party_room_id, hold_expires_at,
+             loyalty_discount_cents, loyalty_points, loyalty_redemption_id
+           ) VALUES($1,NULL,$2,$3,$4,$5,'PENDING_PAYMENT',$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
           [
             auth.subject,
             start.toISOString(),
@@ -636,6 +753,9 @@ export function bookingRoutes(
             hold.guest_count,
             hold.party_room_id ?? null,
             new Date(String(hold.expires_at)).toISOString(),
+            hold.loyalty_discount_cents ?? 0,
+            hold.loyalty_points ?? 0,
+            hold.loyalty_redemption_id ?? null,
           ],
         );
         const row = inserted.rows[0] as Record<string, unknown>;
@@ -653,6 +773,9 @@ export function bookingRoutes(
            SELECT $2, line_key, topping_key, quantity FROM party_hold_toppings WHERE hold_id=$1`,
           [id.data, row.id],
         );
+        if (row.loyalty_redemption_id) {
+          await loyalty?.attach(String(row.loyalty_redemption_id), { bookingId: String(row.id), userId: auth.subject });
+        }
         return row;
       });
       res.status(201).json({ success: true, data: { id: booking.id, holdExpiresAt: booking.hold_expires_at } });
@@ -782,13 +905,14 @@ export function bookingRoutes(
       return;
     }
     const updated = await db.query(
-      `UPDATE bookings SET status='COMPLETED' WHERE id=$1 AND status='CONFIRMED' RETURNING id`,
+      `UPDATE bookings SET status='COMPLETED' WHERE id=$1 AND status='CONFIRMED' RETURNING id, user_id`,
       [id.data],
     );
     if (!updated.rows[0]) {
       res.status(409).json({ success: false, message: 'Only a confirmed booking can be completed', code: 'BOOKING_NOT_READY' });
       return;
     }
+    await publishBookingNotice(db, eventTypes.bookingCompleted, updated.rows[0] as Record<string, unknown>);
     await recordStatus(db, { bookingId: id.data, fromStatus: 'CONFIRMED', toStatus: 'COMPLETED', reason: 'SESSION_COMPLETED', actorId: auth.subject, actorRole: 'STAFF' });
     await inventory.session?.(id.data, 'complete', { subject: auth.subject, roles: 'STAFF' });
     res.json({ success: true, data: { id: id.data, status: 'COMPLETED' } });
@@ -1117,6 +1241,104 @@ async function attachAddonLines(db: Postgres, rows: Array<Record<string, unknown
     ...row,
     addons: lines.filter((line) => line.booking_id === row.id).map(({ booking_id: _id, ...line }) => line),
   }));
+}
+
+async function loyaltyPrice(
+  req: Request,
+  res: Response,
+  loyalty: LoyaltyClient | undefined,
+  quoted: { packageCents: number; amountCents: number; packageCode: string; venueId: string; lines: QuotedAddonLine[] },
+  redeemPoints: number,
+  couponCents: number,
+) {
+  if (redeemPoints <= 0 && couponCents <= 0) return { cashCents: quoted.amountCents, discountCents: 0, points: 0 };
+  const user = readAuthContext(req);
+  if (!user) {
+    res.status(401).json({ success: false, message: 'Sign in to use reward points', code: 'UNAUTHORIZED' });
+    return null;
+  }
+  if (!loyalty) {
+    res.status(503).json({ success: false, message: 'Rewards are unavailable right now', code: 'LOYALTY_UNAVAILABLE' });
+    return null;
+  }
+  try {
+    return await loyalty.preview({
+      userId: user.subject,
+      packageCents: quoted.packageCents,
+      addonCents: Math.max(0, quoted.amountCents - quoted.packageCents),
+      packageCode: quoted.packageCode,
+      addonIds: [...new Set(quoted.lines.map((line) => line.addonId))],
+      venueId: quoted.venueId,
+      bookingKind: 'PARTY',
+      redeemPoints,
+      couponCents,
+    });
+  } catch (error) {
+    const status = error instanceof LoyaltyError ? error.status : 503;
+    res.status(status).json({
+      success: false,
+      message: error instanceof Error ? error.message : 'Rewards are unavailable right now',
+      code: error instanceof LoyaltyError ? error.code : 'LOYALTY_UNAVAILABLE',
+    });
+    return null;
+  }
+}
+
+async function publishConfirmed(db: Postgres, row: Record<string, unknown>, customerEmail?: string) {
+  const addons = await db.query(
+    `SELECT COALESCE(SUM(line_total_cents), 0)::int AS cents FROM booking_addons WHERE booking_id=$1`,
+    [row.id],
+  );
+  const addonCents = Number((addons.rows[0] as { cents?: number } | undefined)?.cents ?? 0);
+  const cash = Number(row.amount_cents);
+  const discount = Number(row.loyalty_discount_cents ?? 0);
+  const event = bookingConfirmedEventSchema.parse({
+    eventId: randomUUID(),
+    eventType: eventTypes.bookingConfirmed,
+    version: 1,
+    occurredAt: new Date().toISOString(),
+    correlationId: String(row.id),
+    producer: 'booking',
+    payload: {
+      bookingId: String(row.id),
+      userId: String(row.user_id),
+      amountCents: cash,
+      packageCents: Math.max(0, cash + discount - addonCents),
+      addonCents,
+      currency: String(row.currency ?? 'INR').trim(),
+      venueId: row.venue_id ? String(row.venue_id) : null,
+      packageCode: row.package_code ? String(row.package_code) : null,
+      loyaltyDiscountCents: discount,
+      loyaltyRedemptionId: row.loyalty_redemption_id ? String(row.loyalty_redemption_id) : null,
+      ...(customerEmail ? { customerEmail } : {}),
+    },
+  });
+  await db.query('INSERT INTO outbox(event_id,topic,payload) VALUES($1,$2,$3)', [event.eventId, event.eventType, event]);
+}
+
+async function publishBookingNotice(db: Postgres, eventType: string, row: Record<string, unknown>) {
+  const bookingId = String(row.id);
+  const userId = String(row.user_id);
+  const base = {
+    eventId: randomUUID(),
+    eventType,
+    version: 1 as const,
+    occurredAt: new Date().toISOString(),
+    correlationId: bookingId,
+    producer: 'booking',
+  };
+  const event = eventType === eventTypes.bookingCompleted
+    ? bookingCompletedEventSchema.parse({ ...base, payload: { bookingId, userId } })
+    : eventType === eventTypes.bookingCancelled
+      ? bookingCancelledEventSchema.parse({
+        ...base,
+        payload: { bookingId, userId, ...(row.loyalty_redemption_id ? { loyaltyRedemptionId: String(row.loyalty_redemption_id) } : {}) },
+      })
+      : eventEnvelopeSchema.parse({
+        ...base,
+        payload: { bookingId, userId, ...(row.loyalty_redemption_id ? { loyaltyRedemptionId: String(row.loyalty_redemption_id) } : {}) },
+      });
+  await db.query('INSERT INTO outbox(event_id,topic,payload) VALUES($1,$2,$3)', [event.eventId, event.eventType, event]);
 }
 
 async function holdMinutes(parties?: PartyCatalog) {

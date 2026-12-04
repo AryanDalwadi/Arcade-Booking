@@ -8,6 +8,7 @@ import {
   inventoryReservedEventSchema,
   paymentCompletedEventSchema,
   paymentFailedEventSchema,
+  paymentRefundedEventSchema,
   simulatePaymentSchema,
   type PaymentStatus,
 } from '@arcade/contracts';
@@ -289,11 +290,7 @@ export function paymentRoutes(db: Postgres, options: PaymentRouteOptions): Route
       const expired = booking?.status === 'EXPIRED'
         || (booking?.holdExpiresAt ? Date.parse(booking.holdExpiresAt) <= Date.now() : false);
       if (expired) {
-        await db.query(
-          `INSERT INTO refunds(payment_id, booking_id, amount_cents, currency, status, reason)
-           VALUES($1,$2,$3,$4,'REFUND_PENDING','LATE_CAPTURE')`,
-          [row.id, row.booking_id, row.amount_cents, row.currency],
-        );
+        await recordRefund(db, row, Number(row.amount_cents), 'LATE_CAPTURE');
         return res.status(200).json({ success: true, data: { received: true, refund: 'REFUND_PENDING' } });
       }
     }
@@ -440,11 +437,7 @@ export function paymentRoutes(db: Postgres, options: PaymentRouteOptions): Route
       if (error instanceof SlotLostError) {
         const existing = await paymentForBooking(db, String(req.params.bookingId));
         if (existing) {
-          await db.query(
-            `INSERT INTO refunds(payment_id, booking_id, amount_cents, currency, status, reason)
-             VALUES($1,$2,$3,$4,'REFUND_PENDING','SLOT_LOST')`,
-            [existing.id, existing.booking_id, existing.amount_cents, existing.currency],
-          );
+          await recordRefund(db, existing, Number(existing.amount_cents), 'SLOT_LOST');
         }
         return res.status(409).json({ success: false, message: error.message, code: 'SLOT_LOST' });
       }
@@ -516,12 +509,38 @@ export function paymentRoutes(db: Postgres, options: PaymentRouteOptions): Route
     }
     const payment = await paymentForBooking(db, bookingId);
     if (!payment) return res.status(404).json({ success: false, message: 'Payment not found', code: 'PAYMENT_NOT_FOUND' });
-    const created = await db.query(
-      `INSERT INTO refunds(payment_id, booking_id, amount_cents, currency, status, reason)
-       VALUES($1,$2,$3,$4,'REFUND_PENDING',$5) RETURNING *`,
-      [payment.id, bookingId, amountCents, payment.currency, reason],
-    );
-    return res.status(201).json({ success: true, data: created.rows[0] });
+    const created = await recordRefund(db, payment, amountCents, reason);
+    return res.status(201).json({ success: true, data: created });
   });
   return router;
+}
+
+async function recordRefund(db: Postgres, payment: PaymentRow, amountCents: number, reason: string) {
+  return db.transaction(async (client) => {
+    const created = await client.query(
+      `INSERT INTO refunds(payment_id, booking_id, amount_cents, currency, status, reason)
+       VALUES($1,$2,$3,$4,'REFUND_PENDING',$5) RETURNING *`,
+      [payment.id, payment.booking_id, amountCents, payment.currency, reason],
+    );
+    const row = created.rows[0] as { id: string };
+    const event = paymentRefundedEventSchema.parse({
+      eventId: randomUUID(),
+      eventType: eventTypes.paymentRefunded,
+      version: 1,
+      occurredAt: new Date().toISOString(),
+      correlationId: payment.booking_id,
+      producer: 'payment',
+      payload: {
+        refundId: row.id,
+        paymentId: payment.id,
+        bookingId: payment.booking_id,
+        amountCents,
+        cashPaidCents: Number(payment.amount_cents),
+        currency: String(payment.currency).trim(),
+        reason,
+      },
+    });
+    await client.query('INSERT INTO outbox(event_id,topic,payload) VALUES($1,$2,$3)', [event.eventId, event.eventType, event]);
+    return created.rows[0];
+  });
 }

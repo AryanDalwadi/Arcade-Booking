@@ -3,12 +3,18 @@ import { z } from 'zod';
 export const eventTypes = {
   bookingCreated: 'arcade.booking.created.v1',
   bookingConfirmed: 'arcade.booking.confirmed.v1',
+  bookingCancelled: 'arcade.booking.cancelled.v1',
+  bookingCompleted: 'arcade.booking.completed.v1',
   bookingPaymentFailed: 'arcade.booking.payment-failed.v1',
   inventoryReserved: 'arcade.inventory.reserved.v1',
   inventoryRejected: 'arcade.inventory.rejected.v1',
   inventoryReleased: 'arcade.inventory.released.v1',
   paymentCompleted: 'arcade.payment.completed.v1',
   paymentFailed: 'arcade.payment.failed.v1',
+  paymentRefunded: 'arcade.payment.refunded.v1',
+  loyaltyEarned: 'arcade.loyalty.earned.v1',
+  loyaltyExpiring: 'arcade.loyalty.points-expiring.v1',
+  loyaltyTierChanged: 'arcade.loyalty.tier-changed.v1',
   deadLetter: 'arcade.dead-letter.v1',
 } as const;
 
@@ -348,8 +354,78 @@ export const notificationDeliverySchema = z.object({
 export const bookingCreatedEventSchema = createEventEnvelopeSchema(
   eventTypes.bookingCreated, bookingCreatedPayloadSchema,
 );
+export const bookingConfirmedPayloadSchema = z.object({
+  bookingId: z.uuid(),
+  userId: z.uuid(),
+  amountCents: z.number().int().nonnegative(),
+  packageCents: z.number().int().nonnegative(),
+  addonCents: z.number().int().nonnegative(),
+  currency: z.string().length(3),
+  venueId: z.uuid().nullable().optional(),
+  packageCode: z.string().nullable().optional(),
+  loyaltyDiscountCents: z.number().int().nonnegative().default(0),
+  loyaltyRedemptionId: z.uuid().nullable().optional(),
+  customerEmail: z.email().optional(),
+});
+export const bookingCancelledPayloadSchema = z.object({
+  bookingId: z.uuid(),
+  userId: z.uuid(),
+  loyaltyRedemptionId: z.uuid().nullable().optional(),
+});
+export const bookingCompletedPayloadSchema = z.object({
+  bookingId: z.uuid(),
+  userId: z.uuid(),
+});
+export const paymentRefundedPayloadSchema = z.object({
+  refundId: z.uuid(),
+  paymentId: z.uuid(),
+  bookingId: z.uuid(),
+  amountCents: z.number().int().positive(),
+  cashPaidCents: z.number().int().positive(),
+  currency: z.string().length(3),
+  reason: z.string().optional(),
+});
+export const loyaltyEarnedPayloadSchema = z.object({
+  userId: z.uuid(),
+  bookingId: z.uuid().nullable().optional(),
+  points: z.number().int().positive(),
+  customerEmail: z.email().optional(),
+});
+export const loyaltyExpiringPayloadSchema = z.object({
+  userId: z.uuid(),
+  points: z.number().int().positive(),
+  expiresAt: z.iso.datetime(),
+  customerEmail: z.email().optional(),
+});
+export const loyaltyTierPayloadSchema = z.object({
+  userId: z.uuid(),
+  fromTier: z.string().nullable(),
+  toTier: z.string(),
+  customerEmail: z.email().optional(),
+});
 export const paymentCompletedEventSchema = createEventEnvelopeSchema(
   eventTypes.paymentCompleted, paymentEventPayloadSchema,
+);
+export const bookingConfirmedEventSchema = createEventEnvelopeSchema(
+  eventTypes.bookingConfirmed, bookingConfirmedPayloadSchema,
+);
+export const bookingCancelledEventSchema = createEventEnvelopeSchema(
+  eventTypes.bookingCancelled, bookingCancelledPayloadSchema,
+);
+export const bookingCompletedEventSchema = createEventEnvelopeSchema(
+  eventTypes.bookingCompleted, bookingCompletedPayloadSchema,
+);
+export const paymentRefundedEventSchema = createEventEnvelopeSchema(
+  eventTypes.paymentRefunded, paymentRefundedPayloadSchema,
+);
+export const loyaltyEarnedEventSchema = createEventEnvelopeSchema(
+  eventTypes.loyaltyEarned, loyaltyEarnedPayloadSchema,
+);
+export const loyaltyExpiringEventSchema = createEventEnvelopeSchema(
+  eventTypes.loyaltyExpiring, loyaltyExpiringPayloadSchema,
+);
+export const loyaltyTierChangedEventSchema = createEventEnvelopeSchema(
+  eventTypes.loyaltyTierChanged, loyaltyTierPayloadSchema,
 );
 export const paymentFailedEventSchema = createEventEnvelopeSchema(
   eventTypes.paymentFailed, paymentEventPayloadSchema,
@@ -405,3 +481,4 @@ export type Payment = z.infer<typeof paymentSchema>;
 export type NotificationDelivery = z.infer<typeof notificationDeliverySchema>;
 
 export * from './parties';
+export * from './loyalty';

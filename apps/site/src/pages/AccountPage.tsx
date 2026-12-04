@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
 import { formatMoney } from '../money';
+import { ListPager, useListPage } from '../Pager';
 import { payForBooking } from '../pay';
 
 type BookingRow = {
@@ -49,13 +50,20 @@ export function AccountPage() {
     }
   }
 
+  const list = rows ?? [];
+  const paging = useListPage(list.length, '');
+  const visible = list.slice(paging.start, paging.start + paging.pageSize);
+
   return (
     <div>
-      <h1 className="font-display text-4xl">My bookings</h1>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <h1 className="font-display text-4xl">My bookings</h1>
+        <Link to="/account/rewards" className="text-sm text-mint">Rewards</Link>
+      </div>
       {error && <p className="mt-4 text-danger">{error}</p>}
       {rows && rows.length === 0 && <p className="mt-6">No bookings yet. <Link to="/book" className="text-mint">Book a machine or a party</Link>.</p>}
       <ul className="mt-6 space-y-3">
-        {(rows ?? []).map((row) => (
+        {visible.map((row) => (
           <li key={row.id} className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-line bg-panel p-5">
             <div>
               <p className="font-display text-xl">{row.packageCode ? `${row.packageCode} party` : 'Machine booking'}</p>
@@ -76,6 +84,13 @@ export function AccountPage() {
           </li>
         ))}
       </ul>
+      <ListPager
+        page={paging.page}
+        pageSize={paging.pageSize}
+        total={list.length}
+        onPage={paging.setPage}
+        onPageSize={paging.setPageSize}
+      />
     </div>
   );
 }

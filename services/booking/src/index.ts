@@ -6,6 +6,7 @@ import { KafkaAdapter } from './adapters/kafka';
 import { RedisAdapter } from './adapters/redis';
 import { CatalogClient } from './adapters/catalog';
 import { InventoryClient } from './adapters/inventory';
+import { LoyaltyClient } from './adapters/loyalty';
 import { createHttpApp } from './http/app';
 import { bookingRoutes, expireHeldBookings, handleBookingEvent } from './application/context';
 
@@ -14,6 +15,7 @@ const kafka = new KafkaAdapter(env.KAFKA_CLIENT_ID, env.KAFKA_BROKERS.split(',')
 const redis = new RedisAdapter(env.REDIS_URL);
 const catalog = new CatalogClient(env.CATALOG_SERVICE_URL);
 const inventory = new InventoryClient(env.INVENTORY_SERVICE_URL);
+const loyalty = new LoyaltyClient(env.LOYALTY_SERVICE_URL);
 let dependencyReady = false;
 let acceptingTraffic = true;
 let relayTimer: NodeJS.Timeout | undefined;
@@ -63,10 +65,10 @@ const app = createHttpApp({
   dbReady: () => db.ready(),
   dependencyReady: () => dependencyReady,
   acceptingTraffic: () => acceptingTraffic,
-  routes: bookingRoutes(db, redis, catalog, inventory, catalog),
+  routes: bookingRoutes(db, redis, catalog, inventory, catalog, loyalty),
 });
 const server = createServer(app);
-holdTimer = setInterval(() => void expireHeldBookings(db).catch((error) => log('error', 'booking.hold.expire.failed', {
+holdTimer = setInterval(() => void expireHeldBookings(db, loyalty).catch((error) => log('error', 'booking.hold.expire.failed', {
   service: 'booking',
   error: error instanceof Error ? error.message : String(error),
 })), 5_000);

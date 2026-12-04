@@ -22,9 +22,25 @@ export async function handleEvent(
       [parsed.eventId, parsed.eventType, parsed.occurredAt, parsed.payload],
     );
     await client.query('INSERT INTO processed_events(event_id) VALUES($1)', [parsed.eventId]);
+    const points = loyaltyPoints(parsed.eventType, parsed.payload);
+    if (points > 0) {
+      const day = String(parsed.occurredAt).slice(0, 10);
+      await client.query(
+        `INSERT INTO loyalty_daily(day, metric, points) VALUES($1,$2,$3)
+         ON CONFLICT (day, metric) DO UPDATE SET points = loyalty_daily.points + EXCLUDED.points`,
+        [day, parsed.eventType, points],
+      );
+    }
     return true;
   });
   if (inserted && projection) applyInventoryReserved(projection, parsed, venueId);
+}
+
+function loyaltyPoints(eventType: string, payload: unknown) {
+  if (eventType === eventTypes.loyaltyTierChanged) return 1;
+  if (!eventType.startsWith('arcade.loyalty.')) return 0;
+  const points = (payload as { points?: unknown } | null)?.points;
+  return typeof points === 'number' && points > 0 ? points : 0;
 }
 
 export function analyticsRoutes(
@@ -33,6 +49,12 @@ export function analyticsRoutes(
   venueId = 'arcade',
 ): Router {
   const router = Router();
+  router.get('/loyalty', requireAnyRole('ADMIN', 'STAFF'), async (_req, res) => {
+    res.json({
+      success: true,
+      data: (await db.query('SELECT day, metric, points FROM loyalty_daily ORDER BY day DESC, metric LIMIT 100')).rows,
+    });
+  });
   router.get('/facts', requireAnyRole('ADMIN', 'STAFF'), async (_req, res) => {
     res.json({
       success: true,

@@ -18,6 +18,7 @@ const services = [
   ['notification', 'NOTIFICATION_SERVICE_URL'],
   ['inventory', 'INVENTORY_SERVICE_URL'],
   ['analytics', 'ANALYTICS_SERVICE_URL'],
+  ['loyalty', 'LOYALTY_SERVICE_URL'],
 ] as const;
 
 export function createApp(
@@ -104,6 +105,21 @@ export function createApp(
     return isPublicInventoryRead(request.method, path) ? next() : staffOrAdmin(request, response, next);
   });
   app.use('/api/analytics', staffOrAdmin);
+  app.use('/api/loyalty/internal', (_request, response) => {
+    response.status(404).json({ success: false, message: 'Route not found', code: 'NOT_FOUND' });
+  });
+  app.use('/api/loyalty', (request, response, next) => {
+    const path = request.path.startsWith('/api/loyalty')
+      ? request.path.slice('/api/loyalty'.length) || '/'
+      : request.path;
+    if (path === '/rewards' || path.startsWith('/rewards/')) {
+      return request.method === 'GET' ? next() : adminOnly(request, response, next);
+    }
+    const staffPath = /^\/(program|earn-rules|redeem-rules|tiers|customers|reports)(\/|$)/.test(path);
+    if (!staffPath) return next();
+    const adminWrite = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method);
+    return adminWrite ? adminOnly(request, response, next) : staffOrAdmin(request, response, next);
+  });
 
   for (const [name, configKey] of services) {
     const prefix = `/api/${name}`;

@@ -1,24 +1,34 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import type { BookingRules, Inclusion, PackageTemplate, PartyAddonLine, PartyAvailability, PartyQuote, Venue, VenueAddonOffer, VenuePackage } from '@arcade/contracts';
+import type { BookingRules, Inclusion, PackageTemplate, PartyAddonLine, PartyAvailability, PartyQuote, PartyType, Venue, VenueAddonOffer, VenuePackage } from '@arcade/contracts';
 import { api } from '../api';
 import { useAuth } from '../auth';
 import { formatMoney } from '../money';
 import { payForBooking } from '../pay';
 
-const contactKey = 'arcade.site.partyContact';
 const gateway = import.meta.env.VITE_API_GATEWAY_URL || 'http://localhost:4000';
 const liveHoldIds = new Set<string>();
-type Step = 'choose' | 'info' | 'review';
-type PartyHold = { id: string; token: string; expiresAt: string; amountCents?: number; currency?: string; lines?: PartyAddonLine[] };
+type Step = 'venue' | 'package' | 'guests' | 'when' | 'extras' | 'info' | 'review';
+type DayPeriod = 'Morning' | 'Midday' | 'Evening' | 'Late';
+const bookingFlow: Array<{ id: Step; label: string }> = [
+  { id: 'venue', label: 'Location' },
+  { id: 'package', label: 'Package' },
+  { id: 'guests', label: 'Guests' },
+  { id: 'when', label: 'Date & Time' },
+  { id: 'extras', label: 'Extras' },
+  { id: 'info', label: 'Details' },
+  { id: 'review', label: 'Review' },
+];
+type PartyHold = { id: string; token: string; expiresAt: string; amountCents?: number; currency?: string; lines?: PartyAddonLine[]; loyaltyDiscountCents?: number; loyaltyPoints?: number };
 type AvailabilityDay = PartyAvailability['days'][number];
 
 type Pack = PackageTemplate | VenuePackage;
 
-export function PartyReservation() {
-  const { user, token, login, register } = useAuth();
+export function PartyReservation({ partyCode = '' }: { partyCode?: string }) {
+  const { token, login, register } = useAuth();
   const [params] = useSearchParams();
   const [venues, setVenues] = useState<Venue[]>([]);
+  const [partyTypes, setPartyTypes] = useState<PartyType[]>([]);
   const [inclusions, setInclusions] = useState<Inclusion[]>([]);
   const [defaults, setDefaults] = useState<PackageTemplate[]>([]);
   const [packages, setPackages] = useState<Pack[]>([]);
@@ -28,6 +38,9 @@ export function PartyReservation() {
   const [addonOffers, setAddonOffers] = useState<VenueAddonOffer[]>([]);
   const [chosenAddons, setChosenAddons] = useState<AddonChoice[]>([]);
   const [quote, setQuote] = useState<PartyQuote | null>(null);
+  const [redeemPoints, setRedeemPoints] = useState(0);
+  const [usePoints, setUsePoints] = useState(false);
+  const [pointOffer, setPointOffer] = useState<{ points: number; discountCents: number } | null>(null);
   const [quoteNote, setQuoteNote] = useState('');
   const [venueId, setVenueId] = useState(params.get('venue') ?? '');
   const [packageCode, setPackageCode] = useState(params.get('package') ?? '');
@@ -39,13 +52,13 @@ export function PartyReservation() {
   const [honorAge, setHonorAge] = useState('');
   const [notes, setNotes] = useState('');
   const [detailsOpen, setDetailsOpen] = useState(true);
-  const [step, setStep] = useState<Step>('choose');
+  const [step, setStep] = useState<Step>(params.get('venue') && params.get('package') ? 'when' : 'venue');
+  const [period, setPeriod] = useState<DayPeriod>('Morning');
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [deals, setDeals] = useState(false);
-  const [remember, setRemember] = useState(false);
   const [arriveEarly, setArriveEarly] = useState(false);
   const [acceptTerms, setAcceptTerms] = useState(false);
   const [refundPolicy, setRefundPolicy] = useState('');
@@ -70,23 +83,17 @@ export function PartyReservation() {
       api<Venue[]>('/api/catalog/venues'),
       api<Inclusion[]>('/api/catalog/inclusions'),
       api<PackageTemplate[]>('/api/catalog/package-templates'),
-    ]).then(([nextVenues, nextInclusions, nextDefaults]) => {
+      api<PartyType[]>('/api/catalog/party-types'),
+    ]).then(([nextVenues, nextInclusions, nextDefaults, nextParties]) => {
       setVenues(nextVenues);
       setInclusions(nextInclusions);
       setDefaults(nextDefaults);
+      setPartyTypes(nextParties);
     }).catch((reason: Error) => setError(reason.message));
     api<BookingRules>('/api/catalog/booking-rules')
       .then((rules) => setRefundPolicy(rules.refundPolicy))
       .catch(() => undefined);
-    const saved = readContact();
-    if (saved) {
-      setFirstName(saved.firstName);
-      setLastName(saved.lastName);
-      setPhone(saved.phone);
-      setEmail(saved.email);
-      setDeals(saved.deals);
-      setRemember(true);
-    }
+    localStorage.removeItem('arcade.site.partyContact');
   }, []);
 
   useEffect(() => {
@@ -111,12 +118,14 @@ export function PartyReservation() {
     }
     api<VenuePackage[]>(`/api/catalog/venues/${venueId}/packages`).then((nextPackages) => {
       setPackages(nextPackages);
-      setPackageCode((current) => current && nextPackages.some((item) => item.code === current) ? current : nextPackages[0]?.code ?? '');
+      setPackageCode((current) => current && nextPackages.some((item) => item.code === current) ? current : '');
     }).catch((reason: Error) => setError(reason.message));
   }, [venueId, defaults]);
 
   const selected = packages.find((item) => item.code === packageCode) ?? null;
   const venue = venues.find((item) => item.id === venueId);
+  const party = partyTypes.find((item) => item.code === partyCode);
+  const locationChoices = party ? venues.filter((item) => item.partyTypeIds.includes(party.id)) : venues;
 
   useEffect(() => {
     if (!selected) return;
@@ -139,7 +148,7 @@ export function PartyReservation() {
   const selectedDay = availability.find((item) => item.date === day);
 
   useEffect(() => {
-    if (!venueId || !packageCode || step !== 'choose') return;
+    if (!venueId || !packageCode || (step !== 'when' && step !== 'extras')) return;
     let cancelled = false;
     setAvailability([]);
     setAvailabilityReady(false);
@@ -204,7 +213,7 @@ export function PartyReservation() {
           startAt: zonedStart(day, time, venue.timezone || 'Asia/Kolkata'),
           addons: chosenAddons,
         }),
-      }).then((next) => {
+      }, token).then((next) => {
         if (cancelled) return;
         setQuote(next);
         setQuoteNote('');
@@ -218,7 +227,45 @@ export function PartyReservation() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [venue, selected, day, time, guests, addonKey]);
+  }, [venue, selected, day, time, guests, addonKey, token]);
+
+  const billGross = quote ? quote.amountCents + quote.loyaltyDiscountCents : 0;
+  const billPackage = quote?.packageCents ?? 0;
+  useEffect(() => {
+    if (step !== 'review' || !token) {
+      setPointOffer(null);
+      return;
+    }
+    if (!billGross || !selected || !venue) return;
+    let cancelled = false;
+    const addonCents = Math.max(0, billGross - billPackage);
+    api<{ availablePoints: number }>('/api/loyalty/me', {}, token)
+      .then((me) => {
+        if (cancelled || me.availablePoints < 100) return null;
+        return api<{ points: number; discountCents: number }>('/api/loyalty/preview', {
+          method: 'POST',
+          body: JSON.stringify({
+            packageCents: billPackage,
+            addonCents,
+            packageCode: selected.code,
+            addonIds: [...new Set(chosenAddons.map((item) => item.addonId))],
+            venueId: venue.id,
+            bookingKind: 'PARTY',
+            redeemPoints: me.availablePoints,
+          }),
+        }, token);
+      })
+      .then((priced) => {
+        if (cancelled) return;
+        setPointOffer(priced && priced.points > 0 ? { points: priced.points, discountCents: priced.discountCents } : null);
+      })
+      .catch(() => {
+        if (!cancelled) setPointOffer(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [step, token, billGross, billPackage, selected, venue, addonKey, chosenAddons]);
 
   useEffect(() => {
     if (!selectedDay || !time) return;
@@ -284,26 +331,54 @@ export function PartyReservation() {
 
   const inclusionNames = inclusions.filter((item) => selected?.inclusionIds.includes(item.id));
 
+  function stepReady(current: Step) {
+    if (current === 'venue') return Boolean(venueId);
+    if (current === 'package') return Boolean(selected);
+    if (current === 'guests') return Boolean(selected) && guests >= (selected?.minGuests ?? 1);
+    if (current === 'when') return Boolean(day && time);
+    if (current === 'extras') return Boolean(day && time && quote && !quoteNote);
+    if (current === 'info') return Boolean(firstName.trim() && lastName.trim() && phone.trim() && email.trim());
+    return Boolean(hold);
+  }
+
+  function canReach(target: Step) {
+    if (target === 'review') return step === 'review';
+    const index = bookingFlow.findIndex((item) => item.id === target);
+    for (let place = 0; place < index; place += 1) {
+      if (!stepReady(bookingFlow[place]!.id)) return false;
+    }
+    return true;
+  }
+
+  async function goTo(target: Step) {
+    if (target === step || !canReach(target)) return;
+    if (step === 'review') {
+      await backFromReview();
+      if (target !== 'info') setStep(target);
+      return;
+    }
+    setError('');
+    setStep(target);
+  }
+
+  function goNext() {
+    const index = bookingFlow.findIndex((item) => item.id === step);
+    const next = bookingFlow[index + 1]?.id;
+    if (!next || next === 'info' || next === 'review' || !stepReady(step)) return;
+    setError('');
+    setStep(next);
+  }
+
   function openInformation(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (step !== 'extras') return;
     if (!selected || !venue || !day || time === '') return;
-    if (!email && user?.email) setEmail(user.email);
-    if (!firstName && user?.displayName) {
-      const [first, ...rest] = user.displayName.split(' ');
-      setFirstName(first ?? '');
-      if (!lastName) setLastName(rest.join(' '));
-    }
     setStep('info');
   }
 
   async function openReview(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!selected || !venue || !day || !time || reserving) return;
-    if (remember) {
-      localStorage.setItem(contactKey, JSON.stringify({ firstName, lastName, phone, email, deals }));
-    } else {
-      localStorage.removeItem(contactKey);
-    }
     setError('');
     setReserving(true);
     try {
@@ -316,8 +391,9 @@ export function PartyReservation() {
           startAt: zonedStart(day, time, venue.timezone || 'Asia/Kolkata'),
           addons: chosenAddons,
           ...(email ? { customerEmail: email } : {}),
+          ...(token && redeemPoints > 0 ? { redeemPoints } : {}),
         }),
-      });
+      }, token);
       claimedRef.current = false;
       setHeldBookingId('');
       setHold(created);
@@ -325,6 +401,42 @@ export function PartyReservation() {
       setStep('review');
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'That time could not be held.');
+    } finally {
+      setReserving(false);
+    }
+  }
+
+  async function applyPoints(points: number) {
+    const current = hold;
+    if (!current || !selected || !venue || !day || !time || !token) return;
+    setError('');
+    setReserving(true);
+    try {
+      const created = await api<PartyHold>('/api/booking/party-holds', {
+        method: 'POST',
+        body: JSON.stringify({
+          venueId: venue.id,
+          packageCode: selected.code,
+          guestCount: guests,
+          startAt: zonedStart(day, time, venue.timezone || 'Asia/Kolkata'),
+          addons: chosenAddons,
+          replaceHoldId: current.id,
+          replaceHoldToken: current.token,
+          ...(email ? { customerEmail: email } : {}),
+          ...(points > 0 ? { redeemPoints: points } : {}),
+        }),
+      }, token);
+      await releasePartyHold(current);
+      liveHoldIds.delete(current.id);
+      claimedRef.current = false;
+      liveHoldIds.add(created.id);
+      setHold(created);
+      setRedeemPoints(points);
+      setUsePoints(points > 0);
+      setHoldSeconds(Math.max(0, Math.ceil((Date.parse(created.expiresAt) - Date.now()) / 1000)));
+    } catch (reason) {
+      setUsePoints((current.loyaltyPoints ?? 0) > 0);
+      setError(reason instanceof Error ? reason.message : 'Points could not be applied.');
     } finally {
       setReserving(false);
     }
@@ -413,9 +525,11 @@ export function PartyReservation() {
 
   if (step === 'info') {
     return (
-      <form onSubmit={openReview} className="mx-auto max-w-3xl rounded-3xl border border-line bg-panel p-6 md:p-8">
-        <h1 className="font-display text-4xl">Your information</h1>
-        <p className="mt-3 text-sm text-muted">Please enter your contact information. An email address is required for a confirmation receipt. You will review the reservation on the next page.</p>
+      <form onSubmit={openReview} autoComplete="off" className="mx-auto max-w-5xl">
+        <BookingStepper current={step} canReach={canReach} onPick={(target) => void goTo(target)} />
+        <StepArrows kicker={venue?.name ?? 'Party'} title="Your information" onBack={() => void goTo('extras')} nextLabel="Continue" nextDisabled={reserving || !stepReady('info')} nextType="submit" />
+        <div className="rounded-3xl border border-line bg-panel p-6 md:p-8">
+        <p className="text-sm text-muted">Please enter your contact information. An email address is required for a confirmation receipt. You will review the reservation on the next page.</p>
         <div className="mt-6 space-y-4 border-t border-line pt-6">
           <ContactField label="First name" value={firstName} onChange={setFirstName} required />
           <ContactField label="Last name" value={lastName} onChange={setLastName} required />
@@ -426,14 +540,11 @@ export function PartyReservation() {
           <input type="checkbox" checked={deals} onChange={(event) => setDeals(event.target.checked)} className="mt-1" />
           <span>Yes! I want to receive exclusive deals and promotions via SMS, WhatsApp or email. I understand that I can opt out at any time.</span>
         </label>
-        <label className="mt-4 flex items-start gap-3 text-sm">
-          <input type="checkbox" checked={remember} onChange={(event) => setRemember(event.target.checked)} className="mt-1" />
-          <span>Remember me to make my next booking faster.<br /><span className="text-muted">This data is stored locally on your own device.</span></span>
-        </label>
         {error && <p className="mt-4 text-sm text-danger">{error}</p>}
-        <div className="mt-8 flex justify-between border-t border-line pt-6">
-          <button type="button" onClick={() => { setError(''); setStep('choose'); }} className="rounded-full bg-mint px-5 py-3 font-semibold text-mint-ink">Back</button>
-          <button type="submit" disabled={reserving} className="rounded-full bg-mint px-5 py-3 font-semibold text-mint-ink">{reserving ? 'Holding this time…' : 'Continue'}</button>
+        <div className="mt-8 flex items-center justify-between gap-3 border-t border-line pt-6">
+          <button type="button" onClick={() => void goTo('extras')} className="rounded-full border border-line px-5 py-3 text-sm font-semibold">Back</button>
+          <button type="submit" disabled={reserving || !stepReady('info')} className="rounded-full bg-mint px-5 py-3 font-semibold text-mint-ink">{reserving ? 'Holding this time…' : 'Continue'}</button>
+        </div>
         </div>
       </form>
     );
@@ -441,14 +552,18 @@ export function PartyReservation() {
 
   if (step === 'review' && selected && venue) {
     const end = minutesClock(clockMinutes(time) + selected.durationMinutes);
+    const grossCents = (hold?.amountCents ?? total) + (hold?.loyaltyDiscountCents ?? 0);
+    const rewardOff = usePoints ? pointOffer?.discountCents ?? hold?.loyaltyDiscountCents ?? 0 : 0;
+    const shownTotal = Math.max(1, grossCents - rewardOff);
     return (
-      <section className="mx-auto max-w-3xl space-y-6">
+      <section className="mx-auto max-w-5xl space-y-6">
+        <BookingStepper current={step} canReach={canReach} onPick={(target) => void goTo(target)} />
+        <StepArrows kicker={venue.name} title={`Hello ${firstName}`} onBack={() => void backFromReview()} nextDisabled />
         <p className="rounded-2xl border border-line bg-panel px-4 py-3 text-center text-sm">
           Please note that you have <span className="font-display text-mint">{formatHold(holdSeconds)}</span> minutes to complete the reservation.
         </p>
         <div className="rounded-3xl border border-line bg-panel p-6 md:p-8">
-          <h1 className="font-display text-4xl">Hello {firstName},</h1>
-          <p className="mt-3 text-sm text-muted">Review your reservation below, then continue to payment. A confirmation will use <span className="text-ink">{email}</span>.</p>
+          <p className="text-sm text-muted">Review your reservation below, then continue to payment. A confirmation will use <span className="text-ink">{email}</span>.</p>
           <h2 className="mt-8 font-display text-xl">Customer details</h2>
           <dl className="mt-3 grid gap-2 text-sm sm:grid-cols-[140px_1fr]">
             <dt className="text-muted">Name</dt><dd>{firstName} {lastName}</dd>
@@ -471,7 +586,34 @@ export function PartyReservation() {
                 <dd>{line.quantity} × {formatMoney(line.unitPriceCents, line.currency)} · {formatMoney(line.lineTotalCents, line.currency)}</dd>
               </span>
             ))}
-            <dt className="text-muted">Total</dt><dd className="font-semibold">{formatMoney(hold?.amountCents ?? total, hold?.currency || selected.currency)}</dd>
+            {token && pointOffer && (
+              <span className="contents">
+                <dt className="text-muted">Reward points</dt>
+                <dd>
+                  <label className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={usePoints}
+                      disabled={reserving}
+                      onChange={(event) => {
+                        const next = event.target.checked;
+                        setUsePoints(next);
+                        void applyPoints(next ? pointOffer.points : 0);
+                      }}
+                    />
+                    <span>Use {pointOffer.points} reward points (−{formatMoney(pointOffer.discountCents, hold?.currency || selected.currency)})</span>
+                  </label>
+                </dd>
+              </span>
+            )}
+            {usePoints && pointOffer && (
+              <span className="contents">
+                <dt className="text-muted">Reward discount</dt>
+                <dd className="font-semibold text-mint">−{formatMoney(pointOffer.discountCents, hold?.currency || selected.currency)}</dd>
+              </span>
+            )}
+            <dt className="text-muted">Total</dt>
+            <dd className="font-semibold">{formatMoney(shownTotal, hold?.currency || selected.currency)}</dd>
             {honorName && <><dt className="text-muted">Guest of honor</dt><dd>{honorName}{honorAge ? `, age ${honorAge}` : ''}</dd></>}
           </dl>
           {refundPolicy && (
@@ -490,14 +632,14 @@ export function PartyReservation() {
           </label>
           {error && !askAuth && <p className="mt-4 text-sm text-danger">{error}</p>}
           {paid && <p className="mt-4 text-sm text-mint">Payment received. <Link to="/account/bookings" className="underline">My bookings</Link></p>}
-          <div className="mt-8 flex flex-col items-center gap-4">
-            {!paid && (
+          {!paid && (
+            <div className="mt-8 flex items-center justify-between gap-3">
+              <button type="button" onClick={() => void backFromReview()} className="rounded-full border border-line px-6 py-3 text-sm font-semibold">Back</button>
               <button type="button" disabled={paying || holdSeconds <= 0} onClick={() => void openPayment()} className="rounded-full bg-mint px-6 py-3 font-semibold text-mint-ink">
                 {paying ? 'Opening Razorpay…' : holdSeconds <= 0 ? 'Time ran out' : 'Proceed to payment'}
               </button>
-            )}
-            {!paid && <button type="button" onClick={() => void backFromReview()} className="text-sm text-muted underline">Back</button>}
-          </div>
+            </div>
+          )}
           {askAuth && !token && (
             <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4" role="dialog" aria-modal="true" aria-labelledby="pay-login-title">
               <form onSubmit={openPayment} className="w-full max-w-md rounded-3xl border border-line bg-panel p-6">
@@ -534,43 +676,63 @@ export function PartyReservation() {
     );
   }
 
+  const earlier = bookingFlow[Math.max(0, bookingFlow.findIndex((item) => item.id === step) - 1)]?.id;
+  const showPackage = Boolean(selected) && step !== 'venue';
+  const showPartySize = Boolean(selected) && guests > 0 && step !== 'venue' && step !== 'package';
+  const periodSlots = selectedDay?.slots.filter((slot) => periodOf(slot.clock) === period) ?? [];
+
   return (
-    <form onSubmit={openInformation} className="grid items-start gap-6 lg:grid-cols-[1.4fr_0.8fr]">
-      <div className="space-y-8 rounded-3xl border border-line bg-panel p-5 md:p-7">
-        <label className="flex flex-wrap items-center gap-3 text-sm">
-          <span className="font-semibold">Book a party at</span>
-          <select value={venueId} onChange={(event) => { setVenueId(event.target.value); setDay(''); setTime(''); }} className="min-w-56 flex-1 rounded-xl border border-line bg-void px-3 py-3" required>
-            <option value="">Please select</option>
-            {venues.map((item) => (
-              <option key={item.id} value={item.id}>{[item.name, item.city].filter(Boolean).join(' · ')}</option>
-            ))}
-          </select>
-        </label>
+    <form onSubmit={openInformation} className={`mx-auto items-start gap-6 ${step === 'when' ? 'max-w-5xl' : 'grid max-w-6xl lg:grid-cols-[1.4fr_0.8fr]'}`}>
+      <div className="space-y-6">
+        <BookingStepper current={step} canReach={canReach} onPick={(target) => void goTo(target)} />
+        <StepArrows
+          kicker={party?.title ?? selected?.name ?? venue?.name ?? 'Party booking'}
+          title={stepTitle(step)}
+          onBack={earlier && earlier !== 'review' ? () => void goTo(earlier) : undefined}
+          onNext={step === 'extras' ? undefined : goNext}
+          nextType={step === 'extras' ? 'submit' : 'button'}
+          nextDisabled={step === 'extras' ? !stepReady('extras') : !stepReady(step)}
+          nextLabel={step === 'extras' ? 'Continue' : 'Next'}
+        />
 
-        <section>
-          <h1 className="font-display text-2xl">Please start by selecting your package</h1>
-          <div className="mt-4 grid gap-3 md:grid-cols-3">
-            {packages.map((pack) => {
-              const active = pack.code === packageCode;
-              return (
-                <button key={pack.code} type="button" onClick={() => setPackageCode(pack.code)} className={`rounded-2xl border p-4 text-left ${active ? 'border-mint bg-void' : 'border-line'}`}>
-                  <p className="font-display text-xl text-mint">{pack.name}</p>
-                  <p className="mt-2 font-display text-3xl">{formatMoney(pack.pricePerPersonCents, pack.currency)}</p>
-                  <p className="text-xs text-muted">per guest · {pack.durationMinutes} min</p>
-                  <ul className="mt-3 space-y-1 text-sm text-muted">
-                    {inclusions.filter((item) => pack.inclusionIds.includes(item.id)).map((item) => <li key={item.id}>{item.name}</li>)}
-                  </ul>
-                </button>
-              );
-            })}
-          </div>
-        </section>
+        {step === 'venue' && (
+          <section className="rounded-3xl border border-line bg-panel p-6">
+            <label className="grid gap-2 text-sm">
+              <span className="font-semibold">Book a party at</span>
+              <select value={venueId} onChange={(event) => { setVenueId(event.target.value); setDay(''); setTime(''); }} className="rounded-xl border border-line bg-void px-3 py-3" required>
+                <option value="">Please select</option>
+                {locationChoices.map((item) => (
+                  <option key={item.id} value={item.id}>{[item.name, item.city].filter(Boolean).join(' · ')}</option>
+                ))}
+              </select>
+            </label>
+          </section>
+        )}
 
-        {selected && (
-          <section>
-            <h2 className="font-display text-xl">Number of guests</h2>
-            <p className="mt-1 text-sm text-muted">Include everyone attending. This package is for {selected.minGuests} to {selected.maxGuests} guests.</p>
-            <div className="mt-3 grid grid-cols-5 gap-2 sm:grid-cols-10">
+        {step === 'package' && (
+          <section className="rounded-3xl border border-line bg-panel p-6">
+            <div className="grid gap-3 md:grid-cols-3">
+              {packages.map((pack) => {
+                const active = pack.code === packageCode;
+                return (
+                  <button key={pack.code} type="button" onClick={() => setPackageCode(pack.code)} className={`rounded-2xl border p-4 text-left ${active ? 'border-mint bg-void' : 'border-line'}`}>
+                    <p className="font-display text-xl text-mint">{pack.name}</p>
+                    <p className="mt-2 font-display text-3xl">{formatMoney(pack.pricePerPersonCents, pack.currency)}</p>
+                    <p className="text-xs text-muted">per guest · {pack.durationMinutes} min</p>
+                    <ul className="mt-3 space-y-1 text-sm text-muted">
+                      {inclusions.filter((item) => pack.inclusionIds.includes(item.id)).map((item) => <li key={item.id}>{item.name}</li>)}
+                    </ul>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {step === 'guests' && selected && (
+          <section className="rounded-3xl border border-line bg-panel p-6">
+            <p className="text-sm text-muted">Include everyone attending. This package is for {selected.minGuests} to {selected.maxGuests} guests.</p>
+            <div className="mt-4 grid grid-cols-5 gap-2 sm:grid-cols-10">
               {guestChoices.map((count) => (
                 <button key={count} type="button" onClick={() => setGuests(count)} className={`rounded-lg py-2 text-sm font-semibold ${count === guests ? 'bg-mint text-mint-ink' : 'border border-line'}`}>
                   {count}
@@ -580,51 +742,83 @@ export function PartyReservation() {
           </section>
         )}
 
-        <section>
-          <h2 className="font-display text-xl">What date would you like to reserve?</h2>
-          {!availabilityReady && venueId && packageCode && <p className="mt-2 text-sm text-muted">Loading availability…</p>}
-          {availabilityNote && <p className="mt-2 text-sm text-warn">{availabilityNote}</p>}
-          <MonthCalendar
-            cursor={cursor}
-            selected={day}
-            today={now.date}
-            days={availability}
-            onCursor={setCursor}
-            onSelect={(value) => { setDay(value); setTime(''); }}
-          />
-          <AvailabilityLegend />
-          {day && <p className="mt-3 text-sm">Selected date: {displayDay(day)}</p>}
-        </section>
+        {(step === 'venue' || step === 'package' || step === 'guests') && (
+          <div className="flex items-center justify-between gap-3">
+            <button type="button" disabled={!earlier} onClick={() => earlier && void goTo(earlier)} className="rounded-full border border-line px-6 py-3 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-40">
+              Back
+            </button>
+            <button type="button" disabled={!stepReady(step)} onClick={goNext} className="rounded-full bg-violet px-6 py-3 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40">
+              Next
+            </button>
+          </div>
+        )}
 
-        <section>
-          <h2 className="font-display text-xl">Available times</h2>
-          {!day && <p className="mt-2 text-sm text-muted">Choose a date to see start times.</p>}
-          {day && !selectedDay && <p className="mt-2 text-sm text-muted">Loading availability…</p>}
-          {selectedDay && selectedDay.slots.every((slot) => slot.state === 'UNAVAILABLE') && (
-            <p className="mt-2 text-sm text-muted">The venue is closed that day, or the package does not fit the hours.</p>
-          )}
-          {selectedDay && (
-            <div className="mt-3 grid gap-2 sm:grid-cols-3">
-              {selectedDay.slots.map((slot) => {
-                const open = slot.state === 'AVAILABLE';
-                return (
-                  <button
-                    key={slot.clock}
-                    type="button"
-                    disabled={!open}
-                    onClick={() => setTime(slot.clock)}
-                    className={`rounded-2xl border px-4 py-3 text-left ${time === slot.clock ? 'border-mint bg-mint text-mint-ink' : 'border-line'} ${open ? '' : 'text-muted'}`}
-                  >
-                    <span className="block font-semibold">{clockLabel(slot.clock)}</span>
-                    <span className="mt-1 block text-xs">{slotStatusLabel(slot.state)}</span>
-                  </button>
-                );
-              })}
+        {step === 'when' && (
+          <section>
+            {!availabilityReady && <p className="mb-3 text-sm text-muted">Loading availability…</p>}
+            {availabilityNote && <p className="mb-3 text-sm text-warn">{availabilityNote}</p>}
+            <div className="grid items-start gap-4 lg:grid-cols-2">
+              <div className="rounded-3xl border border-line bg-panel p-4">
+                <MonthCalendar
+                  cursor={cursor}
+                  selected={day}
+                  today={now.date}
+                  days={availability}
+                  onCursor={setCursor}
+                  onSelect={(value) => {
+                    setDay(value);
+                    setTime('');
+                    const nextDay = availability.find((item) => item.date === value);
+                    const open = nextDay?.slots.find((slot) => slot.state === 'AVAILABLE');
+                    if (open) setPeriod(periodOf(open.clock));
+                  }}
+                />
+                <AvailabilityLegend />
+              </div>
+              <div className="rounded-3xl border border-line bg-panel p-4">
+                <div className="grid grid-cols-4 gap-2">
+                  {(['Morning', 'Midday', 'Evening', 'Late'] as DayPeriod[]).map((name) => (
+                    <button key={name} type="button" onClick={() => setPeriod(name)} className={`rounded-full px-2 py-2 text-xs font-semibold ${period === name ? 'bg-violet text-white' : 'border border-line text-muted'}`}>
+                      {name}
+                    </button>
+                  ))}
+                </div>
+                <p className="mt-2 text-center text-[11px] text-muted">{periodHint(period)}</p>
+                {!day && <p className="mt-6 text-center text-sm text-muted">Choose a date to see start times.</p>}
+                {day && !selectedDay && <p className="mt-6 text-center text-sm text-muted">Loading availability…</p>}
+                {selectedDay && periodSlots.length === 0 && <p className="mt-6 text-center text-sm text-muted">No party start in this part of the day.</p>}
+                <div className="mt-4 grid gap-2">
+                  {periodSlots.map((slot) => {
+                    const open = slot.state === 'AVAILABLE';
+                    const picked = time === slot.clock;
+                    return (
+                      <button
+                        key={slot.clock}
+                        type="button"
+                        disabled={!open}
+                        onClick={() => setTime(slot.clock)}
+                        className={`grid grid-cols-[1fr_auto] items-center gap-3 rounded-2xl border px-4 py-3 text-left ${picked ? 'border-white bg-white text-void' : 'border-line'} ${open ? '' : 'text-muted'}`}
+                      >
+                        <span>
+                          <span className="block font-display text-lg">{clockLabel(slot.clock)}</span>
+                          <span className={`mt-1 block text-xs ${picked ? 'text-void/70' : 'text-muted'}`}>{slotStatusLabel(slot.state)}</span>
+                        </span>
+                        {selected && <span className="text-right text-sm font-semibold">{formatMoney(selected.pricePerPersonCents, selected.currency)}<span className={`block text-[11px] font-normal ${picked ? 'text-void/70' : 'text-muted'}`}>per guest</span></span>}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
-          )}
-        </section>
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-full border border-line bg-panel px-4 py-3">
+              <button type="button" onClick={() => void goTo('guests')} className="rounded-full border border-line px-5 py-2 text-sm font-semibold">Back</button>
+              <p className="text-sm">{time ? `1 time selected · ${clockLabel(time)}` : '0 times selected'}</p>
+              <button type="button" disabled={!stepReady('when')} onClick={goNext} className="rounded-full bg-violet px-5 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40">Continue</button>
+            </div>
+          </section>
+        )}
 
-        {addonOffers.length > 0 && (
+        {step === 'extras' && addonOffers.length > 0 && (
           <section>
             <h2 className="font-display text-xl">Add extras</h2>
             <p className="mt-1 text-sm text-muted">Optional. The price updates from the venue before you continue.</p>
@@ -743,7 +937,9 @@ export function PartyReservation() {
           </section>
         )}
 
-        <section className="grid gap-4 md:grid-cols-2">
+        {step === 'extras' && (
+        <>
+        <section className="grid gap-4 rounded-3xl border border-line bg-panel p-6 md:grid-cols-2">
           <h2 className="font-display text-xl md:col-span-2">Guest of honor</h2>
           <label className="text-sm">Name
             <input value={honorName} onChange={(event) => setHonorName(event.target.value)} className="mt-1 w-full rounded-xl border border-line bg-void px-3 py-3" />
@@ -756,26 +952,29 @@ export function PartyReservation() {
           </label>
         </section>
 
-        <label className="block text-sm">Additional information
+        <label className="block rounded-3xl border border-line bg-panel p-6 text-sm">Additional information
           <textarea value={notes} onChange={(event) => setNotes(event.target.value)} rows={3} placeholder="Allergies, access, or other notes" className="mt-1 w-full rounded-xl border border-line bg-void px-3 py-3" />
         </label>
 
         {error && <p className="text-sm text-danger">{error}</p>}
         {quoteNote && addonOffers.length === 0 && <p className="text-sm text-warn">{quoteNote}</p>}
-        <div className="flex justify-end">
-          <button type="submit" disabled={!selected || !day || !time || !quote || Boolean(quoteNote)} className="rounded-full bg-mint px-6 py-3 font-semibold text-mint-ink">
+        <div className="flex items-center justify-between gap-3">
+          <button type="button" onClick={() => void goTo('when')} className="rounded-full border border-line px-6 py-3 text-sm font-semibold">Back</button>
+          <button type="submit" disabled={!stepReady('extras')} className="rounded-full bg-mint px-6 py-3 font-semibold text-mint-ink">
             Continue
           </button>
         </div>
+        </>
+        )}
       </div>
 
-      <aside className="rounded-3xl border border-line bg-panel p-5 lg:sticky lg:top-6">
+      {step !== 'when' && <aside className="rounded-3xl border border-line bg-panel p-5 lg:sticky lg:top-6">
         <h2 className="font-display text-2xl">Your reservation</h2>
         <dl className="mt-4 space-y-4 text-sm">
           <div>
             <dt className="text-muted">Package</dt>
-            <dd className="mt-1 font-semibold">{selected?.name ?? '—'}</dd>
-            {detailsOpen && selected && (
+            <dd className="mt-1 font-semibold">{showPackage ? selected?.name : '—'}</dd>
+            {detailsOpen && showPackage && selected && (
               <dd className="mt-2 space-y-1 text-muted">
                 <p>{selected.durationMinutes} minutes</p>
                 {inclusionNames.map((item) => <p key={item.id}>{item.name}</p>)}
@@ -788,13 +987,13 @@ export function PartyReservation() {
           </div>
           <div>
             <dt className="text-muted">Guests</dt>
-            <dd>{guests || '—'}</dd>
+            <dd>{showPartySize ? guests : '—'}</dd>
           </div>
           {honorName && <div><dt className="text-muted">Guest of honor</dt><dd>{honorName}{honorAge ? `, age ${honorAge}` : ''}</dd></div>}
           {notes && <div><dt className="text-muted">Notes</dt><dd>{notes}</dd></div>}
           <div className="flex justify-between border-t border-line pt-3">
             <span>Package</span>
-            <span>{selected ? formatMoney(quote?.packageCents ?? total, selected.currency) : '—'}</span>
+            <span>{showPartySize && selected ? formatMoney(quote?.packageCents ?? total, selected.currency) : '—'}</span>
           </div>
           {(quote?.lines ?? []).map((line) => (
             <div key={`${line.addonId}:${line.name}`} className="flex justify-between gap-3">
@@ -804,13 +1003,13 @@ export function PartyReservation() {
           ))}
           <div className="flex justify-between font-display text-xl">
             <span>Total price</span>
-            <span className="text-mint">{selected ? formatMoney(quote?.amountCents ?? total, selected.currency) : '—'}</span>
+            <span className="text-mint">{showPartySize && selected ? formatMoney(quote?.amountCents ?? total, selected.currency) : '—'}</span>
           </div>
         </dl>
         <button type="button" className="mt-4 text-sm text-muted" onClick={() => setDetailsOpen((open) => !open)}>
           {detailsOpen ? 'Close detailed total' : 'Show detailed total'}
         </button>
-      </aside>
+      </aside>}
     </form>
   );
 }
@@ -825,27 +1024,9 @@ function ContactField({ label, value, onChange, type = 'text', required = false 
   return (
     <label className="grid items-center gap-3 text-sm sm:grid-cols-[140px_1fr]">
       <span className="font-semibold">{label}</span>
-      <input required={required} type={type} value={value} onChange={(event) => onChange(event.target.value)} className="rounded-xl border border-line bg-void px-3 py-3" />
+      <input required={required} type={type} value={value} autoComplete="off" onChange={(event) => onChange(event.target.value)} className="rounded-xl border border-line bg-void px-3 py-3" />
     </label>
   );
-}
-
-function readContact(): { firstName: string; lastName: string; phone: string; email: string; deals: boolean } | null {
-  try {
-    const raw = localStorage.getItem(contactKey);
-    if (!raw) return null;
-    const value = JSON.parse(raw) as Partial<{ firstName: string; lastName: string; phone: string; email: string; deals: boolean }>;
-    if (!value.email) return null;
-    return {
-      firstName: value.firstName ?? '',
-      lastName: value.lastName ?? '',
-      phone: value.phone ?? '',
-      email: value.email,
-      deals: Boolean(value.deals),
-    };
-  } catch {
-    return null;
-  }
 }
 
 function releasePartyHold(current: PartyHold) {
@@ -920,21 +1101,21 @@ function MonthCalendar({ cursor, selected, days, today, onCursor, onSelect }: {
 }) {
   const year = cursor.getFullYear();
   const month = cursor.getMonth();
-  const first = new Date(year, month, 1).getDay();
+  const lead = (new Date(year, month, 1).getDay() + 6) % 7;
   const count = new Date(year, month + 1, 0).getDate();
-  const cells = [...Array.from({ length: first }, () => ''), ...Array.from({ length: count }, (_, index) => String(index + 1))];
+  const cells = [...Array.from({ length: lead }, () => ''), ...Array.from({ length: count }, (_, index) => String(index + 1))];
 
   return (
-    <div className="mt-4 max-w-md">
+    <div>
       <div className="flex items-center justify-between">
-        <button type="button" className="px-3 py-1" onClick={() => onCursor(new Date(year, month - 1, 1))} aria-label="Previous month">‹</button>
-        <p className="font-display tracking-wide">{cursor.toLocaleString('en-US', { month: 'long', year: 'numeric' }).toUpperCase()}</p>
-        <button type="button" className="px-3 py-1" onClick={() => onCursor(new Date(year, month + 1, 1))} aria-label="Next month">›</button>
+        <button type="button" className="grid size-9 place-items-center rounded-xl border border-line" onClick={() => onCursor(new Date(year, month - 1, 1))} aria-label="Previous month">‹</button>
+        <p className="font-display tracking-wide">{cursor.toLocaleString('en-US', { month: 'long', year: 'numeric' })}</p>
+        <button type="button" className="grid size-9 place-items-center rounded-xl border border-line" onClick={() => onCursor(new Date(year, month + 1, 1))} aria-label="Next month">›</button>
       </div>
-      <div className="mt-3 grid grid-cols-7 gap-1 text-center text-xs text-muted">
-        {['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'].map((label) => <span key={label}>{label}</span>)}
+      <div className="mt-4 grid grid-cols-7 gap-1 text-center text-[11px] uppercase tracking-wide text-muted">
+        {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((label) => <span key={label}>{label}</span>)}
       </div>
-      <div className="mt-1 grid grid-cols-7 gap-1 text-center text-sm">
+      <div className="mt-2 grid grid-cols-7 gap-1 text-center text-sm">
         {cells.map((cell, index) => {
           if (!cell) return <span key={`empty-${index}`} />;
           const value = `${year}-${String(month + 1).padStart(2, '0')}-${cell.padStart(2, '0')}`;
@@ -944,7 +1125,7 @@ function MonthCalendar({ cursor, selected, days, today, onCursor, onSelect }: {
           const tone = state === 'AVAILABLE' ? 'text-mint' : state === 'PARTIAL' ? 'text-warn' : 'text-line';
           const label = state === 'AVAILABLE' ? 'available' : state === 'PARTIAL' ? 'partially available' : 'unavailable';
           return (
-            <button key={value} type="button" disabled={disabled} aria-label={`${cell} ${label}`} onClick={() => onSelect(value)} className={`rounded-lg py-2 ${active ? 'bg-mint font-semibold text-mint-ink' : disabled ? 'text-line' : `${tone} hover:bg-void`}`}>
+            <button key={value} type="button" disabled={disabled} aria-label={`${cell} ${label}`} onClick={() => onSelect(value)} className={`mx-auto grid size-10 place-items-center rounded-full ${active ? 'bg-violet font-semibold text-white' : disabled ? 'text-line' : `${tone} hover:bg-void`}`}>
               {cell}
             </button>
           );
@@ -952,6 +1133,78 @@ function MonthCalendar({ cursor, selected, days, today, onCursor, onSelect }: {
       </div>
     </div>
   );
+}
+
+function BookingStepper({ current, canReach, onPick }: { current: Step; canReach: (step: Step) => boolean; onPick: (step: Step) => void }) {
+  return (
+    <div className="overflow-x-auto px-1 py-3">
+      <ol className="relative flex min-w-[760px] items-center justify-between">
+        <span className="absolute top-1/2 right-4 left-4 z-0 h-1 -translate-y-1/2 rounded-full bg-gradient-to-r from-violet via-mint to-pink" aria-hidden />
+        {bookingFlow.map((item) => {
+          const active = item.id === current;
+          const open = canReach(item.id);
+          return (
+            <li key={item.id} className="relative z-10">
+              <button
+                type="button"
+                disabled={!open || active}
+                onClick={() => onPick(item.id)}
+                className={`rounded-full border-2 bg-void px-3 py-2 text-[11px] font-semibold uppercase tracking-wide ${active ? 'border-mint text-ink' : open ? 'border-transparent text-mint' : 'border-transparent text-muted'}`}
+              >
+                {item.label}
+              </button>
+            </li>
+          );
+        })}
+      </ol>
+    </div>
+  );
+}
+
+function StepArrows({ kicker, title, onBack, onNext, nextDisabled = false, nextType = 'button', nextLabel = 'Next' }: {
+  kicker: string;
+  title: string;
+  onBack?: () => void;
+  onNext?: () => void;
+  nextDisabled?: boolean;
+  nextType?: 'button' | 'submit';
+  nextLabel?: string;
+}) {
+  return (
+    <div className="flex items-center gap-3">
+      <button type="button" onClick={onBack} disabled={!onBack} aria-label="Previous step" className="grid size-11 shrink-0 place-items-center rounded-2xl bg-violet text-2xl text-white disabled:opacity-30">‹</button>
+      <div className="min-w-0 flex-1 text-center">
+        <p className="text-[11px] uppercase tracking-[0.22em] text-mint">{kicker}</p>
+        <h1 className="font-display text-3xl">{title}</h1>
+      </div>
+      <button type={nextType} onClick={onNext} disabled={nextDisabled} aria-label={nextLabel} className="grid size-11 shrink-0 place-items-center rounded-2xl border border-line bg-void text-2xl disabled:opacity-30">›</button>
+    </div>
+  );
+}
+
+function stepTitle(step: Step) {
+  if (step === 'venue') return 'Choose a location';
+  if (step === 'package') return 'Select your package';
+  if (step === 'guests') return 'How many guests?';
+  if (step === 'when') return 'Select your date and time';
+  if (step === 'extras') return 'Add extras';
+  if (step === 'info') return 'Your information';
+  return 'Review';
+}
+
+function periodOf(clock: string): DayPeriod {
+  const hour = Number(clock.slice(0, 2));
+  if (hour < 12) return 'Morning';
+  if (hour < 16) return 'Midday';
+  if (hour < 21) return 'Evening';
+  return 'Late';
+}
+
+function periodHint(period: DayPeriod) {
+  if (period === 'Morning') return 'Before 12pm';
+  if (period === 'Midday') return '12pm–4pm';
+  if (period === 'Evening') return '4pm–9pm';
+  return 'After 9pm';
 }
 
 function venueClock(timeZone: string, instant: number) {

@@ -6,6 +6,7 @@ import { BookingsPage } from './pages/BookingsPage';
 import { BookingRulesPage } from './pages/BookingRulesPage';
 import { CatalogPage } from './pages/CatalogPage';
 import { DashboardPage } from './pages/DashboardPage';
+import { LoyaltyPage } from './pages/LoyaltyPage';
 import { ForbiddenPage } from './pages/ForbiddenPage';
 import { AddonsPage } from './pages/AddonsPage';
 import { InclusionsPage } from './pages/InclusionsPage';
@@ -59,6 +60,7 @@ export default function App() {
         <Route path="booking-rules" element={<BookingRulesPage />} />
         <Route path="bookings" element={<BookingsPage portal="admin" />} />
         <Route path="notifications" element={<NotificationsPage />} />
+        <Route path="loyalty" element={<LoyaltyPage />} />
         <Route path="*" element={<UnmappedMenuPage />} />
       </Route>
       <Route path="/forbidden" element={<ForbiddenPage />} />

@@ -93,18 +93,14 @@ describe('public site', () => {
       };
     }));
     render(
-      <MemoryRouter initialEntries={['/parties']}>
+      <MemoryRouter initialEntries={['/parties/BIRTHDAY']}>
         <App />
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText('Select a venue for availability and price.')).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Book this package' })).not.toBeInTheDocument();
-
-    fireEvent.change(screen.getByLabelText('Book a party at'), { target: { value: venue.id } });
-
-    expect(await screen.findByRole('link', { name: 'Book this package' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Choose a location' })).toBeInTheDocument();
     expect(screen.queryByText('Select a venue for availability and price.')).not.toBeInTheDocument();
+    expect(await screen.findByRole('option', { name: 'Ambience · Gurugram' })).toBeInTheDocument();
   });
 
   it('shows a held party slot from the month availability calendar', async () => {
@@ -164,8 +160,9 @@ describe('public site', () => {
 
     expect(await screen.findByText('Partially available')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: `${last} partially available` }));
+    expect(await screen.findByRole('button', { name: /11:00AM/ })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Midday' }));
     expect(await screen.findByText('Temporarily held')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /3:00PM/ })).toBeDisabled();
-    expect(screen.getByRole('button', { name: /11:00AM/ })).toBeEnabled();
   });
 });

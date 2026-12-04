@@ -4,6 +4,9 @@ import {
   eventEnvelopeSchema,
   eventTypes,
   inventoryRejectedEventSchema,
+  loyaltyEarnedEventSchema,
+  loyaltyExpiringEventSchema,
+  loyaltyTierChangedEventSchema,
   paymentCompletedEventSchema,
   paymentFailedEventSchema,
 } from '@arcade/contracts';
@@ -43,6 +46,33 @@ function templateFor(event: unknown): MailMessage | null {
       to: email,
       subject: 'Arcade payment failed',
       text: `Payment for booking ${parsed.payload.bookingId} failed. You can retry checkout from My Bookings.`,
+    };
+  }
+  if (type === eventTypes.loyaltyEarned) {
+    const parsed = loyaltyEarnedEventSchema.parse(event);
+    if (!parsed.payload.customerEmail) return null;
+    return {
+      to: parsed.payload.customerEmail,
+      subject: 'Arcade reward points earned',
+      text: `You earned ${parsed.payload.points} reward points${parsed.payload.bookingId ? ` from booking ${parsed.payload.bookingId}` : ''}.`,
+    };
+  }
+  if (type === eventTypes.loyaltyExpiring) {
+    const parsed = loyaltyExpiringEventSchema.parse(event);
+    if (!parsed.payload.customerEmail) return null;
+    return {
+      to: parsed.payload.customerEmail,
+      subject: 'Arcade reward points expired',
+      text: `${parsed.payload.points} reward points expired on ${parsed.payload.expiresAt}.`,
+    };
+  }
+  if (type === eventTypes.loyaltyTierChanged) {
+    const parsed = loyaltyTierChangedEventSchema.parse(event);
+    if (!parsed.payload.customerEmail) return null;
+    return {
+      to: parsed.payload.customerEmail,
+      subject: 'Your Arcade rewards tier changed',
+      text: `Your rewards tier is now ${parsed.payload.toTier}${parsed.payload.fromTier ? ` (was ${parsed.payload.fromTier})` : ''}.`,
     };
   }
   if (type === eventTypes.inventoryRejected) {

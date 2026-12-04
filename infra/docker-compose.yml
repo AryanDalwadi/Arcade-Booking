@@ -55,7 +55,8 @@ services:
         payment:payment_app:${PAYMENT_DB_PASSWORD:-payment_local},
         notification:notification_app:${NOTIFICATION_DB_PASSWORD:-notification_local},
         inventory:inventory_app:${INVENTORY_DB_PASSWORD:-inventory_local},
-        analytics:analytics_app:${ANALYTICS_DB_PASSWORD:-analytics_local}
+        analytics:analytics_app:${ANALYTICS_DB_PASSWORD:-analytics_local},
+        loyalty:loyalty_app:${LOYALTY_DB_PASSWORD:-loyalty_local}
     volumes:
       - postgres-data:/var/lib/postgresql/data
       - ./postgres/init:/docker-entrypoint-initdb.d:ro
@@ -111,12 +112,18 @@ services:
         for topic in \
           arcade.booking.created.v1 \
           arcade.booking.confirmed.v1 \
+          arcade.booking.cancelled.v1 \
+          arcade.booking.completed.v1 \
           arcade.booking.payment-failed.v1 \
           arcade.inventory.reserved.v1 \
           arcade.inventory.rejected.v1 \
           arcade.inventory.released.v1 \
           arcade.payment.completed.v1 \
           arcade.payment.failed.v1 \
+          arcade.payment.refunded.v1 \
+          arcade.loyalty.earned.v1 \
+          arcade.loyalty.points-expiring.v1 \
+          arcade.loyalty.tier-changed.v1 \
           arcade.dead-letter.v1
         do
           /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists \
@@ -199,6 +206,7 @@ services:
       NOTIFICATION_SERVICE_URL: http://notification:4105
       INVENTORY_SERVICE_URL: http://inventory:4106
       ANALYTICS_SERVICE_URL: http://analytics:4107
+      LOYALTY_SERVICE_URL: http://loyalty:4108
       # Shared counters across gateway replicas. Redis outage fails open.
       RATE_LIMIT_STORE: redis
     ports: ["4000:8080"]
@@ -272,6 +280,7 @@ services:
         DATABASE_URL: "postgres://booking_app:${BOOKING_DB_PASSWORD:-booking_local}@postgres:5432/booking",
         CATALOG_SERVICE_URL: "http://catalog:4102",
         INVENTORY_SERVICE_URL: "http://inventory:4106",
+        LOYALTY_SERVICE_URL: "http://loyalty:4108",
       }
 
   payment:
@@ -362,6 +371,26 @@ services:
         DATABASE_URL: "postgres://analytics_app:${ANALYTICS_DB_PASSWORD:-analytics_local}@postgres:5432/analytics",
         ANALYTICS_PROJECTION: "memory",
         ANALYTICS_VENUE_ID: "arcade",
+      }
+
+  loyalty:
+    <<: *node-service
+    build:
+      {
+        context: ..,
+        dockerfile: infra/docker/node.Dockerfile,
+        args:
+          {
+            WORKSPACE: "@arcade/loyalty-service",
+            SERVICE_PATH: services/loyalty,
+            GIT_SHA: "${GIT_SHA:-local}",
+          },
+      }
+    environment:
+      {
+        <<: *service-environment,
+        PORT: "4108",
+        DATABASE_URL: "postgres://loyalty_app:${LOYALTY_DB_PASSWORD:-loyalty_local}@postgres:5432/loyalty",
       }
 
 networks:

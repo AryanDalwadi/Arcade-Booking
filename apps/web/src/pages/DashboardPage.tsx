@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { PageTitle, ResourceMessage, cx } from '../components/ui';
 import { fetchBookings } from '../features/bookingsSlice';
@@ -9,6 +10,7 @@ import { useAppDispatch, useAppSelector } from '../store';
 export function DashboardPage({ portal }: { portal: 'customer' | 'admin' }) {
   const dispatch = useAppDispatch();
   const [health, setHealth] = useState<'Checking' | 'Online' | 'Offline'>('Checking');
+  const [loyalty, setLoyalty] = useState<{ issued: number; outstanding: number; redeemed: number } | null>(null);
   const [utilization, setUtilization] = useState<{
     day: string;
     venueMinutes: number;
@@ -59,6 +61,15 @@ export function DashboardPage({ portal }: { portal: 'customer' | 'admin' }) {
       .catch(() => setUtilization(null));
   }, [portal]);
 
+  useEffect(() => {
+    if (portal !== 'admin') return;
+    void api<{ success: true; data: { issued: number; outstanding: number; redeemed: number } }>('/api/loyalty/reports')
+      .then((body) => {
+        if (body.data && typeof body.data.outstanding === 'number') setLoyalty(body.data);
+      })
+      .catch(() => setLoyalty(null));
+  }, [portal]);
+
   const statuses = portal === 'admin'
     ? [catalogStatus, usersStatus, listStatus]
     : [catalogStatus, listStatus];
@@ -80,6 +91,14 @@ export function DashboardPage({ portal }: { portal: 'customer' | 'admin' }) {
         <Stat label="Machines ready" value={loading ? '—' : String(machines.filter((machine) => machine.status === 'ACTIVE').length)} />
         <Stat label={portal === 'admin' ? 'All bookings' : 'My bookings'} value={loading ? '—' : String(visibleBookings.length)} />
       </div>
+      {portal === 'admin' && (
+        <Link to="/admin/loyalty" className="mb-5 block rounded-lg border border-line p-5 text-sm leading-6">
+          <span className="text-xs uppercase text-muted">Loyalty</span>
+          <strong className="mt-2 block text-lg">
+            {loyalty ? `${loyalty.issued} issued · ${loyalty.outstanding} outstanding · ${loyalty.redeemed} redeemed` : 'Open loyalty'}
+          </strong>
+        </Link>
+      )}
       {portal === 'admin' && utilization && (
         <p className="mb-5 text-sm leading-6 text-muted">
           Today&apos;s reserved minutes (projection {utilization.projection}): {utilization.venueMinutes}
