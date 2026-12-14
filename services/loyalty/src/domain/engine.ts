@@ -198,10 +198,10 @@ export function attachRedemption(book: LoyaltyBook, redemptionId: string, bookin
   return redemption;
 }
 
-export function releaseRedemption(book: LoyaltyBook, redemptionId: string, now = new Date()) {
+export function releaseRedemption(book: LoyaltyBook, redemptionId: string, now = new Date(), allowCaptured = false) {
   const redemption = book.redemptions.find((item) => item.id === redemptionId);
   if (!redemption || redemption.status === 'RELEASED') return redemption ?? null;
-  if (redemption.status === 'CAPTURED') throw new LoyaltyError(409, 'REDEMPTION_CAPTURED', 'Those points were already used');
+  if (redemption.status === 'CAPTURED' && !allowCaptured) throw new LoyaltyError(409, 'REDEMPTION_CAPTURED', 'Those points were already used');
   const key = `release:${redemption.id}`;
   if (book.entries.some((item) => item.idempotencyKey === key)) {
     redemption.status = 'RELEASED';
@@ -211,6 +211,7 @@ export function releaseRedemption(book: LoyaltyBook, redemptionId: string, now =
   const restored = holdEntry ? restoreAllocations(book, holdEntry.id) : redemption.points;
   const account = book.account(redemption.userId);
   account.availablePoints += restored;
+  if (redemption.status === 'CAPTURED') account.lifetimeRedeemed = Math.max(0, account.lifetimeRedeemed - redemption.points);
   redemption.status = 'RELEASED';
   book.entries.push({
     id: randomUUID(),
@@ -321,6 +322,7 @@ export function award(
     packageCode?: string | null;
     bookingKind?: 'PARTY' | 'MACHINE';
     loyaltyDiscountCents?: number;
+    offerDiscountCents?: number;
     customerEmail?: string;
   },
   now = new Date(),
@@ -333,11 +335,12 @@ export function award(
   const rule = pickRule(book, input);
   if (!rule) return null;
   const tier = refreshTier(book, input.userId, now, 'Before earn');
+  const offerDiscount = Math.max(0, input.offerDiscountCents ?? 0);
   const eligible = eligibleSpend({
     packageCents: input.packageCents,
     addonCents: input.addonCents,
-    discountCents: input.loyaltyDiscountCents ?? 0,
-    couponCents: 0,
+    discountCents: offerDiscount > 0 ? 0 : (input.loyaltyDiscountCents ?? 0),
+    couponCents: offerDiscount,
     earnOn: book.program.earnOn,
     includeAddons: rule.includeAddons,
   });
@@ -467,6 +470,89 @@ export function reverseRefund(
   };
   book.entries.push(entry);
   refreshTier(book, userId, now, 'Refund');
+  return entry;
+}
+
+export function adjustEarn(
+  book: LoyaltyBook,
+  input: {
+    bookingId: string;
+    userId: string;
+    packageCents: number;
+    addonCents: number;
+    offerDiscountCents: number;
+    venueId?: string | null;
+    packageCode?: string | null;
+    bookingKind?: 'PARTY' | 'MACHINE';
+  },
+  now = new Date(),
+) {
+  const rule = pickRule(book, input);
+  const tier = refreshTier(book, input.userId, now, 'Before reschedule earn');
+  const eligible = rule ? eligibleSpend({
+    packageCents: input.packageCents,
+    addonCents: input.addonCents,
+    discountCents: 0,
+    couponCents: Math.max(0, input.offerDiscountCents),
+    earnOn: book.program.earnOn,
+    includeAddons: rule.includeAddons,
+  }) : 0;
+  const target = rule ? earnedPoints(eligible, rule.earnSpendCents, rule.earnPoints, tier?.multiplierBps ?? 10000) : 0;
+  const key = `earn-adjust:${input.bookingId}:${target}`;
+  const existing = book.entries.find((entry) => entry.idempotencyKey === key);
+  if (existing) return existing;
+  const net = book.entries
+    .filter((entry) => entry.bookingId === input.bookingId && entry.userId === input.userId && (entry.type === 'EARN' || entry.type === 'EARN_PENDING' || entry.type === 'REVERSAL'))
+    .reduce((sum, entry) => sum + entry.points, 0);
+  const delta = target - net;
+  if (delta === 0) return null;
+  const account = book.account(input.userId);
+  if (delta > 0) {
+    account.availablePoints += delta;
+    account.lifetimeEarned += delta;
+    const entry: Entry = {
+      id: randomUUID(),
+      userId: input.userId,
+      type: 'EARN',
+      points: delta,
+      idempotencyKey: key,
+      bookingId: input.bookingId,
+      paymentId: null,
+      refundId: null,
+      eligibleCents: eligible,
+      reversesEntryId: null,
+      expiresAt: new Date(now.getTime() + book.program.pointsExpireDays * 86_400_000).toISOString(),
+      actorId: null,
+      reason: 'Reschedule earn',
+      unrecoveredPoints: 0,
+      createdAt: now.toISOString(),
+    };
+    book.entries.push(entry);
+    book.lots.push({ id: randomUUID(), entryId: entry.id, userId: input.userId, pointsRemaining: delta, expiresAt: entry.expiresAt ?? now.toISOString() });
+    return entry;
+  }
+  const removed = -delta;
+  const short = takeLots(book, input.userId, removed, key, now);
+  account.availablePoints = Math.max(0, account.availablePoints - (removed - short));
+  const entry: Entry = {
+    id: randomUUID(),
+    userId: input.userId,
+    type: 'REVERSAL',
+    points: -removed,
+    idempotencyKey: key,
+    bookingId: input.bookingId,
+    paymentId: null,
+    refundId: null,
+    eligibleCents: -eligible,
+    reversesEntryId: null,
+    expiresAt: null,
+    actorId: null,
+    reason: 'Reschedule earn',
+    unrecoveredPoints: short,
+    createdAt: now.toISOString(),
+  };
+  book.entries.push(entry);
+  refreshTier(book, input.userId, now, 'Reschedule');
   return entry;
 }
 

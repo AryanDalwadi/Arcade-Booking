@@ -93,7 +93,7 @@ export function createApp(
       ? request.path.slice('/api/payment'.length) || '/'
       : request.path;
     if (path.startsWith('/webhooks/')) return next();
-    if (request.method === 'POST' && (path === '/orders' || /^\/orders\/[^/]+\/(simulate|confirm)$/.test(path))) {
+    if (request.method === 'POST' && (path === '/orders' || /^\/orders\/[^/]+\/(simulate|confirm)$/.test(path) || /^\/reschedule-orders\/[^/]+\/simulate$/.test(path))) {
       return next();
     }
     if (request.method === 'GET' && path.startsWith('/payments/by-booking/')) return next();

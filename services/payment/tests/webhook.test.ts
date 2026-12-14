@@ -31,7 +31,7 @@ function sign(body: string, secret = 'whsec_test'): string {
   return createHmac('sha256', secret).update(body).digest('hex');
 }
 
-async function serve(db: Postgres): Promise<string> {
+async function serve(db: Postgres, extra: { bookingServiceUrl?: string } = {}): Promise<string> {
   const app = createHttpApp({
     dbReady: async () => true,
     dependencyReady: () => true,
@@ -40,6 +40,7 @@ async function serve(db: Postgres): Promise<string> {
       publicKeyId: 'rzp_test_key',
       webhookSecret: 'whsec_test',
       keySecret: 'key_secret_test',
+      ...extra,
     }),
   });
   const server = createServer(app).listen(0);
@@ -194,5 +195,61 @@ describe('Razorpay webhook and pending payments', () => {
     });
     expect(response.status).toBe(200);
     expect(state.status).toBe('COMPLETED');
+  });
+
+  it('tells the booking service a captured payment is paid even after the reservation timer', async () => {
+    const state = { ...pending };
+    const db = {
+      query: vi.fn(async (sql: string) => {
+        if (sql.includes('FROM payments')) return { rows: [{ ...state }], rowCount: 1 };
+        return { rows: [], rowCount: 0 };
+      }),
+      transaction: async (work: (client: { query: ReturnType<typeof vi.fn> }) => Promise<unknown>) => work({
+        query: vi.fn(async (sql: string) => {
+          if (sql.includes('FOR UPDATE')) return { rows: [{ ...state }], rowCount: 1 };
+          if (sql.includes('UPDATE payments')) {
+            state.status = 'COMPLETED';
+            return { rows: [{ ...state }], rowCount: 1 };
+          }
+          return { rows: [], rowCount: 0 };
+        }),
+      }),
+    } as unknown as Postgres;
+    const settled: Array<{ url: string; body: string }> = [];
+    const realFetch = globalThis.fetch;
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/payment-settled')) {
+        settled.push({ url, body: String(init?.body ?? '') });
+        return Promise.resolve(new Response(JSON.stringify({ success: true }), { status: 200 }));
+      }
+      return realFetch(input, init);
+    });
+    try {
+      const origin = await serve(db, { bookingServiceUrl: 'http://booking.test' });
+      const signature = sign(`${pending.razorpay_order_id}|pay_late`, 'key_secret_test');
+      const response = await fetch(`${origin}/v1/orders/${pending.booking_id}/confirm`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-auth-subject': pending.user_id!,
+          'x-auth-roles': 'CUSTOMER',
+        },
+        body: JSON.stringify({
+          orderId: pending.razorpay_order_id,
+          paymentId: 'pay_late',
+          signature,
+        }),
+      });
+      expect(response.status).toBe(200);
+      expect(settled).toEqual([
+        expect.objectContaining({
+          url: `http://booking.test/v1/bookings/${pending.booking_id}/payment-settled`,
+          body: expect.stringContaining('"status":"COMPLETED"'),
+        }),
+      ]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

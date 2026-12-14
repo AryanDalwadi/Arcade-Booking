@@ -42,6 +42,15 @@
     font: inherit;
   }
 
+  input[type='checkbox'] {
+    appearance: auto;
+    width: 1rem;
+    height: 1rem;
+    margin: 0;
+    accent-color: #22d3ee;
+    cursor: pointer;
+  }
+
   button {
     cursor: pointer;
   }

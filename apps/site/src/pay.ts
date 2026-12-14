@@ -85,6 +85,25 @@ async function loadRazorpay() {
   });
 }
 
+export async function payCheckout(order: CheckoutOrder, token: string, contact?: CheckoutContact) {
+  if (order.alreadyPaid) return;
+  if (order.provider === 'RAZORPAY') {
+    await loadRazorpay();
+    const paid = await openRazorpay(order, contact);
+    const body: ConfirmRazorpayPaymentRequest = {
+      orderId: paid.razorpay_order_id,
+      paymentId: paid.razorpay_payment_id,
+      signature: paid.razorpay_signature,
+    };
+    await api(`/api/payment/orders/${order.bookingId}/confirm`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }, token);
+    return;
+  }
+  await api(`/api/payment/reschedule-orders/${order.bookingId}/simulate`, { method: 'POST', body: '{}' }, token);
+}
+
 export async function payForBooking(bookingId: string, token: string, contact?: CheckoutContact) {
   const order = await checkoutOrder(bookingId, token);
   if (order.alreadyPaid) return;

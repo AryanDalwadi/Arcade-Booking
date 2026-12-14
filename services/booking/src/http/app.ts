@@ -1,5 +1,6 @@
 import express, { NextFunction, Request, Response, Router } from 'express';
 import { ZodError } from 'zod';
+import { OfferError } from '../domain/offers';
 
 export interface Dependencies {
   dbReady: () => Promise<boolean>;
@@ -25,6 +26,7 @@ export function createHttpApp(deps: Dependencies) {
   app.use((_req, res) => res.status(404).json({ success: false, message: 'Not found', code: 'NOT_FOUND' }));
   app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
     if (error instanceof ZodError) return res.status(400).json({ success: false, message: 'Invalid request', code: 'VALIDATION_ERROR', details: error.issues });
+    if (error instanceof OfferError) return res.status(error.status).json({ success: false, message: error.message, code: error.code });
     console.error(error);
     return res.status(500).json({ success: false, message: 'Internal error', code: 'INTERNAL_ERROR' });
   });

@@ -26,6 +26,23 @@ export class LoyaltyClient {
     return this.post<unknown>(`/v1/internal/redemptions/${id}/attach`, body);
   }
 
+  reschedule(body: Record<string, unknown>) {
+    return this.post<{ released: boolean; earnPoints: number }>('/v1/internal/reschedule', body);
+  }
+
+  async profile(userId: string): Promise<{ tierCode: string | null; birthMonth: number | null }> {
+    try {
+      const response = await fetch(new URL(`/v1/internal/customers/${userId}`, this.baseUrl));
+      if (!response.ok) return { tierCode: null, birthMonth: null };
+      const payload = await response.json() as { data?: { tierCode?: string | null; birthDate?: string | null } };
+      const birth = payload.data?.birthDate ?? null;
+      const birthMonth = birth && /^\d{4}-\d{2}-\d{2}/.test(birth) ? Number(birth.slice(5, 7)) : null;
+      return { tierCode: payload.data?.tierCode ?? null, birthMonth };
+    } catch {
+      return { tierCode: null, birthMonth: null };
+    }
+  }
+
   private async post<T>(path: string, body: unknown): Promise<T> {
     let response: Response;
     try {

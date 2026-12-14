@@ -134,23 +134,93 @@ export async function expireUnpaidHolds(db: Postgres): Promise<number> {
   return stale.rows.length;
 }
 
+function readHold(body: unknown) {
+  const row = body && typeof body === 'object' ? body as Record<string, unknown> : {};
+  const holdId = String(row.holdId ?? '');
+  const machineId = String(row.machineId ?? '');
+  const startAt = String(row.startAt ?? '');
+  const durationMinutes = Number(row.durationMinutes);
+  const holdExpiresAt = String(row.holdExpiresAt ?? '');
+  const excludeBookingId = String(row.excludeBookingId ?? '');
+  if (!holdId || !machineId || !startAt || !holdExpiresAt || !Number.isInteger(durationMinutes) || durationMinutes <= 0) {
+    throw new Error('Invalid reschedule hold');
+  }
+  return { holdId, machineId, startAt, durationMinutes, holdExpiresAt, excludeBookingId: excludeBookingId || undefined };
+}
+
 export async function slotIsReserved(
   db: Pick<Postgres, 'query'>,
   machineId: string,
   startAt: string,
   durationMinutes: number,
+  excludeBookingId?: string | string[],
 ): Promise<boolean> {
+  const excluded = (Array.isArray(excludeBookingId) ? excludeBookingId : excludeBookingId ? [excludeBookingId] : [])
+    .filter((id) => id.length > 0);
   const conflict = await db.query(
     `SELECT 1 FROM reservations WHERE machine_id=$1 AND status='RESERVED'
+     AND (cardinality($4::uuid[]) = 0 OR booking_id <> ALL($4::uuid[]))
      AND start_at < $2::timestamptz + (($3::int + buffer_minutes) || ' minutes')::interval
      AND end_at + (buffer_minutes || ' minutes')::interval > $2::timestamptz`,
-    [machineId, startAt, durationMinutes],
+    [machineId, startAt, durationMinutes, excluded],
   );
   return Boolean(conflict.rowCount);
 }
 
 export function inventoryRoutes(db: Postgres): Router {
   const router = Router();
+  router.post('/reschedule-holds', requireAnyRole('ADMIN', 'STAFF'), async (req, res) => {
+    let input;
+    try {
+      input = readHold(req.body);
+    } catch {
+      return res.status(400).json({ success: false, message: 'Choose a machine and a time', code: 'VALIDATION_ERROR' });
+    }
+    const taken = await slotIsReserved(db, input.machineId, input.startAt, input.durationMinutes, input.excludeBookingId);
+    if (taken) {
+      return res.status(409).json({ success: false, message: 'This machine is already booked for that time', code: 'BOOKING_SLOT_UNAVAILABLE' });
+    }
+    await db.query(
+      `INSERT INTO reservations(booking_id,machine_id,start_at,end_at,duration_minutes,status,committed,hold_expires_at)
+       VALUES($1,$2,$3,$3::timestamptz + make_interval(mins => $4::integer),$4,'RESERVED',false,$5)
+       ON CONFLICT (booking_id) DO UPDATE
+         SET machine_id=$2, start_at=$3, end_at=$3::timestamptz + make_interval(mins => $4::integer),
+             duration_minutes=$4, status='RESERVED', committed=false, hold_expires_at=$5`,
+      [input.holdId, input.machineId, input.startAt, input.durationMinutes, input.holdExpiresAt],
+    );
+    return res.status(201).json({ success: true, data: { holdId: input.holdId } });
+  });
+  router.post('/reschedule-holds/:holdId/commit', requireAnyRole('ADMIN', 'STAFF'), async (req, res) => {
+    const holdId = String(req.params.holdId);
+    const bookingId = String(req.body?.bookingId ?? '');
+    const hold = (await db.query<{ machine_id: string; start_at: Date; duration_minutes: number }>(
+      `SELECT machine_id, start_at, duration_minutes FROM reservations WHERE booking_id=$1 AND status='RESERVED'`,
+      [holdId],
+    )).rows[0];
+    if (!hold || !bookingId) {
+      return res.status(404).json({ success: false, message: 'That hold was not found', code: 'HOLD_MISSING' });
+    }
+    const taken = await slotIsReserved(db, hold.machine_id, new Date(hold.start_at).toISOString(), hold.duration_minutes, [bookingId, holdId]);
+    if (taken) {
+      return res.status(409).json({ success: false, message: 'This machine is already booked for that time', code: 'BOOKING_SLOT_UNAVAILABLE' });
+    }
+    await db.query(
+      `UPDATE reservations
+       SET machine_id=$2, start_at=$3, end_at=$3::timestamptz + make_interval(mins => $4::integer), duration_minutes=$4,
+           status='RESERVED', committed=true, hold_expires_at=NULL
+       WHERE booking_id=$1`,
+      [bookingId, hold.machine_id, hold.start_at, hold.duration_minutes],
+    );
+    await db.query(`UPDATE reservations SET status='RELEASED', hold_expires_at=NULL WHERE booking_id=$1`, [holdId]);
+    return res.json({ success: true, data: { bookingId } });
+  });
+  router.post('/reschedule-holds/:holdId/release', requireAnyRole('ADMIN', 'STAFF'), async (req, res) => {
+    await db.query(
+      `UPDATE reservations SET status='RELEASED', committed=false, hold_expires_at=NULL WHERE booking_id=$1 AND status='RESERVED'`,
+      [req.params.holdId],
+    );
+    return res.json({ success: true, data: { released: true } });
+  });
   router.get('/availability', async (req, res) => {
     const machineId = String(req.query.machineId ?? '');
     const startAt = String(req.query.startAt ?? '');
@@ -158,7 +228,8 @@ export function inventoryRoutes(db: Postgres): Router {
     if (!machineId || !startAt || !Number.isInteger(durationMinutes) || durationMinutes <= 0) {
       return res.status(400).json({ success: false, message: 'machineId, startAt, and durationMinutes are required', code: 'VALIDATION_ERROR' });
     }
-    const available = !(await slotIsReserved(db, machineId, startAt, durationMinutes));
+    const exclude = String(req.query.excludeBookingId ?? '');
+    const available = !(await slotIsReserved(db, machineId, startAt, durationMinutes, exclude || undefined));
     return res.json({
       success: true,
       data: { machineId, startAt, durationMinutes, available },

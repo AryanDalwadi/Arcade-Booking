@@ -41,6 +41,7 @@ async function connectDependencies() {
           'arcade.inventory.reserved.v1',
           'arcade.inventory.rejected.v1',
           'arcade.inventory.released.v1',
+          'arcade.payment.refunded.v1',
         ],
         (event) => handleBookingEvent(db, event),
       );
@@ -65,10 +66,10 @@ const app = createHttpApp({
   dbReady: () => db.ready(),
   dependencyReady: () => dependencyReady,
   acceptingTraffic: () => acceptingTraffic,
-  routes: bookingRoutes(db, redis, catalog, inventory, catalog, loyalty),
+  routes: bookingRoutes(db, redis, catalog, inventory, catalog, loyalty, env.PAYMENT_SERVICE_URL),
 });
 const server = createServer(app);
-holdTimer = setInterval(() => void expireHeldBookings(db, loyalty).catch((error) => log('error', 'booking.hold.expire.failed', {
+holdTimer = setInterval(() => void expireHeldBookings(db, loyalty, inventory).catch((error) => log('error', 'booking.hold.expire.failed', {
   service: 'booking',
   error: error instanceof Error ? error.message : String(error),
 })), 5_000);

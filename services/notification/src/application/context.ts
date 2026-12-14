@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import {
   bookingCreatedEventSchema,
+  bookingRescheduledEventSchema,
   eventEnvelopeSchema,
   eventTypes,
   inventoryRejectedEventSchema,
@@ -26,6 +27,16 @@ function templateFor(event: unknown): MailMessage | null {
       to: email,
       subject: 'Arcade booking received — pay to confirm',
       text: `We received booking ${parsed.payload.id} for ${parsed.payload.durationMinutes} minutes. Complete Razorpay test checkout to confirm the reservation.`,
+    };
+  }
+  if (type === eventTypes.bookingRescheduled) {
+    const parsed = bookingRescheduledEventSchema.parse(event);
+    const email = parsed.payload.customerEmail;
+    if (!email) return null;
+    return {
+      to: email,
+      subject: 'Arcade booking rescheduled',
+      text: `Your booking ${parsed.payload.bookingId} moved from ${parsed.payload.fromStartAt} to ${parsed.payload.toStartAt}.`,
     };
   }
   if (type === eventTypes.paymentCompleted) {

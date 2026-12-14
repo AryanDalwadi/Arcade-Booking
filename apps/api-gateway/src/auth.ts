@@ -20,6 +20,8 @@ export function isPublicInventoryRead(method: string, path: string): boolean {
 function isPublicPartyAccess(method: string, path: string): boolean {
   if (method === 'GET' && publicPartySlots.test(path)) return true;
   if (method === 'POST' && path === '/api/booking/party-quote') return true;
+  if (method === 'POST' && path === '/api/booking/coupon-preview') return true;
+  if (method === 'GET' && path === '/api/booking/offers') return true;
   return method === 'POST' && publicPartyHold.test(path);
 }
 

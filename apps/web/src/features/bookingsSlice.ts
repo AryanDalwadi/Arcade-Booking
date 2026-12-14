@@ -1,6 +1,6 @@
 import { createAsyncThunk, createSlice } from '@reduxjs/toolkit';
 import type { ApiSuccess, Booking, CreateBookingRequest } from '@arcade/contracts';
-import { api } from '../api';
+import { ApiError, api } from '../api';
 import { logout } from './authSlice';
 
 type BookingState = {
@@ -31,12 +31,18 @@ export type BookingAddonLine = {
   currency: string;
 };
 
-export type BookingListItem = Omit<Booking, 'machineId'> & {
+export type BookingListItem = Omit<Booking, 'machineId' | 'couponCode'> & {
   machineId: string | null;
   venueId: string | null;
   packageCode: string | null;
   guestCount: number | null;
   paymentStatus?: 'PENDING' | 'COMPLETED' | 'FAILED';
+  packageCents: number;
+  couponCode: string | null;
+  couponDiscountCents: number;
+  promotionDiscountCents: number;
+  loyaltyPoints: number;
+  loyaltyDiscountCents: number;
   addons?: BookingAddonLine[];
 };
 
@@ -51,6 +57,18 @@ type BookingWire = Partial<BookingListItem> & {
   amount_cents?: number;
   created_at?: string;
   payment_status?: string;
+  package_cents?: number;
+  packageCents?: number;
+  coupon_code?: string | null;
+  couponCode?: string | null;
+  coupon_discount_cents?: number;
+  couponDiscountCents?: number;
+  promotion_discount_cents?: number;
+  promotionDiscountCents?: number;
+  loyalty_points?: number;
+  loyaltyPoints?: number;
+  loyalty_discount_cents?: number;
+  loyaltyDiscountCents?: number;
   addons?: BookingAddonLine[];
 };
 
@@ -79,6 +97,12 @@ function normalizeBooking(value: BookingWire): BookingListItem {
     currency: String(value.currency),
     status: value.status as Booking['status'],
     paymentStatus: paymentStatusOf(value.paymentStatus ?? value.payment_status),
+    packageCents: Number(value.packageCents ?? value.package_cents ?? 0),
+    couponCode: textOrNull(value.couponCode ?? value.coupon_code),
+    couponDiscountCents: Number(value.couponDiscountCents ?? value.coupon_discount_cents ?? 0),
+    promotionDiscountCents: Number(value.promotionDiscountCents ?? value.promotion_discount_cents ?? 0),
+    loyaltyPoints: Number(value.loyaltyPoints ?? value.loyalty_points ?? 0),
+    loyaltyDiscountCents: Number(value.loyaltyDiscountCents ?? value.loyalty_discount_cents ?? 0),
     createdAt: new Date(String(value.createdAt ?? value.created_at)).toISOString(),
     addons: Array.isArray(value.addons) ? value.addons : [],
   };
@@ -104,14 +128,25 @@ export const createBooking = createAsyncThunk<BookingListItem, CreateBookingRequ
   },
 );
 
-export const updateBooking = createAsyncThunk<BookingListItem, { id: string; machineId: string; startAt: string; durationMinutes: number }>(
+export const updateBooking = createAsyncThunk<
+  BookingListItem,
+  { id: string; machineId: string; startAt: string; durationMinutes: number; confirmPrice?: boolean },
+  { rejectValue: { code: string; message: string } }
+>(
   'bookings/updateBooking',
-  async ({ id, ...body }) => {
-    const response = await api<ApiSuccess<BookingWire>>(`/api/booking/bookings/${id}`, {
-      method: 'PATCH',
-      body: JSON.stringify(body),
-    });
-    return normalizeBooking(response.data);
+  async ({ id, ...body }, { rejectWithValue }) => {
+    try {
+      const response = await api<ApiSuccess<BookingWire>>(`/api/booking/bookings/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(body),
+      });
+      return normalizeBooking(response.data);
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'PRICE_INCREASE') {
+        return rejectWithValue({ code: error.code, message: error.message });
+      }
+      throw error;
+    }
   },
 );
 
@@ -174,7 +209,7 @@ const bookingsSlice = createSlice({
       })
       .addCase(updateBooking.rejected, (state, action) => {
         state.mutationStatus = 'failed';
-        state.mutationError = action.error.message ?? 'Could not update booking';
+        state.mutationError = action.payload?.message ?? action.error.message ?? 'Could not update booking';
       })
       .addCase(deleteBooking.pending, (state) => {
         state.mutationStatus = 'loading';

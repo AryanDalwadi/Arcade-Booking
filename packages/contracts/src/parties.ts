@@ -182,7 +182,7 @@ export const createPartyBookingSchema = z.object({
   customerEmail: z.email().optional(),
   addons: z.array(partyAddonSelectionSchema).max(30).optional(),
   redeemPoints: z.number().int().nonnegative().max(1_000_000).optional(),
-  couponCents: z.number().int().nonnegative().optional(),
+  couponCode: z.string().trim().min(1).max(40).optional(),
   replaceHoldId: z.uuid().optional(),
   replaceHoldToken: z.string().min(16).max(200).optional(),
 }).superRefine((value, context) => {
@@ -363,6 +363,16 @@ export const partyQuoteSchema = z.object({
   packageCents: z.number().int().nonnegative(),
   lines: z.array(partyAddonLineSchema),
   amountCents: z.number().int().positive(),
+  subtotalCents: z.number().int().nonnegative().optional(),
+  promotionDiscountCents: z.number().int().nonnegative().optional(),
+  couponDiscountCents: z.number().int().nonnegative().optional(),
+  couponCode: z.string().nullable().optional(),
+  promotionName: z.string().nullable().optional(),
+  publicOffers: z.array(z.object({
+    id: z.string(),
+    name: z.string(),
+    discountCents: z.number().int().nonnegative(),
+  })).optional(),
   loyaltyDiscountCents: z.number().int().nonnegative().default(0),
   currency: z.string().length(3),
   offers: z.array(z.object({
@@ -411,6 +421,7 @@ export const bookingRulesSchema = z.object({
   minGuests: z.number().int().min(1).max(500),
   slotMinutes: z.number().int().min(15).max(240),
   refundPolicy: z.string().trim().max(4000),
+  rescheduleCutoffHours: z.number().int().min(0).max(720).default(24),
 });
 
 export type PackageCode = z.infer<typeof packageCodeSchema>;

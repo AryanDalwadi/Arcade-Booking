@@ -14,6 +14,7 @@ import { withBook } from '../adapters/repository';
 import type { Postgres } from '../adapters/postgres';
 import {
   adjust,
+  adjustEarn,
   attachRedemption,
   award,
   captureRedemption,
@@ -192,6 +193,15 @@ export function loyaltyRoutes(db: Postgres) {
     res.json({ success: true, data: await withBook(db, (book) => report(book)) });
   });
 
+  router.get('/internal/customers/:userId', async (req, res) => {
+    const userId = z.uuid().parse(req.params.userId);
+    const data = await withBook(db, (book) => {
+      const account = book.accounts.get(userId) ?? null;
+      const tier = account?.tierId ? book.tiers.find((item) => item.id === account.tierId) ?? null : null;
+      return { tierCode: tier?.code ?? null, birthDate: account?.birthDate ?? null };
+    });
+    res.json({ success: true, data });
+  });
   router.post('/internal/preview', async (req, res) => {
     const input = spendSchema.parse(req.body);
     res.json({ success: true, data: await withBook(db, (book) => preview(book, input.userId, input)) });
@@ -212,6 +222,29 @@ export function loyaltyRoutes(db: Postgres) {
   });
   router.post('/internal/redemptions/:id/capture', async (req, res) => {
     const data = await withBook(db, (book) => captureRedemption(book, z.uuid().parse(req.params.id)));
+    res.json({ success: true, data });
+  });
+  router.post('/internal/reschedule', async (req, res) => {
+    const input = z.object({
+      bookingId: z.uuid(),
+      userId: z.uuid(),
+      packageCents: z.number().int().nonnegative(),
+      addonCents: z.number().int().nonnegative(),
+      offerDiscountCents: z.number().int().nonnegative(),
+      venueId: z.uuid().nullable().optional(),
+      packageCode: z.string().nullable().optional(),
+      bookingKind: z.enum(['PARTY', 'MACHINE']),
+      releaseRedemptionId: z.uuid().optional(),
+    }).parse(req.body);
+    const data = await withBook(db, (book) => {
+      let released = false;
+      if (input.releaseRedemptionId) {
+        releaseRedemption(book, input.releaseRedemptionId, new Date(), true);
+        released = true;
+      }
+      const earn = adjustEarn(book, input);
+      return { released, earnPoints: earn?.points ?? 0 };
+    });
     res.json({ success: true, data });
   });
   return router;
@@ -238,6 +271,7 @@ export async function handleLoyaltyEvent(db: Postgres, event: unknown) {
         packageCode: payload.packageCode ? String(payload.packageCode) : null,
         bookingKind: payload.venueId ? 'PARTY' : 'MACHINE',
         loyaltyDiscountCents: Number(payload.loyaltyDiscountCents ?? 0),
+        offerDiscountCents: Number(payload.offerDiscountCents ?? 0),
         customerEmail: typeof payload.customerEmail === 'string' ? payload.customerEmail : undefined,
       });
     });

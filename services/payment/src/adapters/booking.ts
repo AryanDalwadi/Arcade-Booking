@@ -7,6 +7,7 @@ export type PayableBooking = {
   amountCents: number;
   currency: string;
   status: string;
+  paymentStatus?: string;
   holdExpiresAt?: string;
 };
 
@@ -20,6 +21,8 @@ type BookingWire = {
   amount_cents?: number;
   currency?: string;
   status?: string;
+  paymentStatus?: string;
+  payment_status?: string;
   holdExpiresAt?: string;
   hold_expires_at?: string;
   paymentDeadlineAt?: string;
@@ -58,6 +61,9 @@ export function bookingLookup(baseUrl: string) {
       amountCents,
       currency,
       status: row.status,
+      ...(row.paymentStatus ?? row.payment_status
+        ? { paymentStatus: String(row.paymentStatus ?? row.payment_status) }
+        : {}),
       ...(expiresAt ? { holdExpiresAt: new Date(expiresAt).toISOString() } : {}),
       ...(row.customerEmail ?? row.customer_email
         ? { customerEmail: String(row.customerEmail ?? row.customer_email) }

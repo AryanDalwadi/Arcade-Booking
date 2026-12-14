@@ -17,6 +17,7 @@ const empty: BookingRules = {
   minGuests: 10,
   slotMinutes: 60,
   refundPolicy: '',
+  rescheduleCutoffHours: 24,
 };
 
 export function BookingRulesPage() {
@@ -87,6 +88,10 @@ export function BookingRulesPage() {
             <label className={fieldClass}>
               Slot length (minutes) *
               <input className={inputClass} type="number" min={15} max={240} value={rules.slotMinutes} onChange={(event) => setRules({ ...rules, slotMinutes: event.target.valueAsNumber })} required />
+            </label>
+            <label className={fieldClass}>
+              Reschedule until (hours before start) *
+              <input className={inputClass} type="number" min={0} max={720} value={rules.rescheduleCutoffHours} onChange={(event) => setRules({ ...rules, rescheduleCutoffHours: event.target.valueAsNumber })} required />
             </label>
           </div>
           <label className={fieldClass}>

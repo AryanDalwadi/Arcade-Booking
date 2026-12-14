@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { calendarDate } from '../src/domain/calc';
-import { LoyaltyBook, LoyaltyError, adjust, attachRedemption, award, captureRedemption, evaluateTiers, expireLots, grantBirthdays, placeHold, preview, releaseRedemption, reverseRefund } from '../src/domain/engine';
+import { LoyaltyBook, LoyaltyError, adjust, adjustEarn, attachRedemption, award, captureRedemption, evaluateTiers, expireLots, grantBirthdays, placeHold, preview, releaseRedemption, reverseRefund } from '../src/domain/engine';
 
 const userId = 'b1000000-0000-4000-8000-000000000001';
 const otherId = 'b1000000-0000-4000-8000-000000000002';
@@ -21,6 +21,29 @@ describe('loyalty ledger', () => {
     expect(second?.id).toBe(first?.id);
     expect(book.account(userId).availablePoints).toBe(50);
     expect(award(book, { bookingId: 'b1000000-0000-4000-8000-000000000099', userId, amountCents: 0, packageCents: 0, addonCents: 0 }, now)).toBeNull();
+  });
+
+  it('adds only the extra points when a reschedule raises the earn base', () => {
+    const book = new LoyaltyBook();
+    award(book, { bookingId, userId, amountCents: 100000, ...spend(100000) }, now);
+    const extra = adjustEarn(book, { bookingId, userId, packageCents: 200000, addonCents: 0, offerDiscountCents: 0 }, now);
+    expect(extra?.points).toBe(50);
+    expect(book.account(userId).availablePoints).toBe(100);
+    expect(adjustEarn(book, { bookingId, userId, packageCents: 200000, addonCents: 0, offerDiscountCents: 0 }, now)?.id).toBe(extra?.id);
+  });
+
+  it('earns on the amount after a coupon and before points are redeemed', () => {
+    const book = new LoyaltyBook();
+    const earned = award(book, {
+      bookingId,
+      userId,
+      amountCents: 130000,
+      packageCents: 200000,
+      addonCents: 0,
+      loyaltyDiscountCents: 20000,
+      offerDiscountCents: 50000,
+    }, now);
+    expect(earned?.points).toBe(75);
   });
 
   it('reverses a full refund and a matching fraction of a partial refund', () => {

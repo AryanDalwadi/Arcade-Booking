@@ -6,6 +6,7 @@ export const eventTypes = {
   bookingCancelled: 'arcade.booking.cancelled.v1',
   bookingCompleted: 'arcade.booking.completed.v1',
   bookingPaymentFailed: 'arcade.booking.payment-failed.v1',
+  bookingRescheduled: 'arcade.booking.rescheduled.v1',
   inventoryReserved: 'arcade.inventory.reserved.v1',
   inventoryRejected: 'arcade.inventory.rejected.v1',
   inventoryReleased: 'arcade.inventory.released.v1',
@@ -263,11 +264,13 @@ export const createBookingSchema = z.object({
   startAt: z.iso.datetime(),
   durationMinutes: z.number().int().min(15).max(480),
   customerEmail: z.email().optional(),
+  couponCode: z.string().trim().min(1).max(40).optional(),
 });
 export const updateBookingSchema = z.object({
   machineId: z.uuid().optional(),
   startAt: z.iso.datetime().optional(),
   durationMinutes: z.number().int().min(15).max(480).optional(),
+  confirmPrice: z.boolean().optional(),
 }).refine((value) => Object.keys(value).length > 0, { message: 'At least one field is required' });
 export const bookingSchema = createBookingSchema.extend({
   id: z.uuid(),
@@ -364,6 +367,7 @@ export const bookingConfirmedPayloadSchema = z.object({
   venueId: z.uuid().nullable().optional(),
   packageCode: z.string().nullable().optional(),
   loyaltyDiscountCents: z.number().int().nonnegative().default(0),
+  offerDiscountCents: z.number().int().nonnegative().default(0),
   loyaltyRedemptionId: z.uuid().nullable().optional(),
   customerEmail: z.email().optional(),
 });
@@ -375,6 +379,16 @@ export const bookingCancelledPayloadSchema = z.object({
 export const bookingCompletedPayloadSchema = z.object({
   bookingId: z.uuid(),
   userId: z.uuid(),
+});
+export const bookingRescheduledPayloadSchema = z.object({
+  bookingId: z.uuid(),
+  userId: z.uuid(),
+  fromStartAt: z.iso.datetime(),
+  toStartAt: z.iso.datetime(),
+  fromAmountCents: z.number().int().nonnegative(),
+  toAmountCents: z.number().int().nonnegative(),
+  currency: z.string().length(3),
+  customerEmail: z.email().optional(),
 });
 export const paymentRefundedPayloadSchema = z.object({
   refundId: z.uuid(),
@@ -414,6 +428,9 @@ export const bookingCancelledEventSchema = createEventEnvelopeSchema(
 );
 export const bookingCompletedEventSchema = createEventEnvelopeSchema(
   eventTypes.bookingCompleted, bookingCompletedPayloadSchema,
+);
+export const bookingRescheduledEventSchema = createEventEnvelopeSchema(
+  eventTypes.bookingRescheduled, bookingRescheduledPayloadSchema,
 );
 export const paymentRefundedEventSchema = createEventEnvelopeSchema(
   eventTypes.paymentRefunded, paymentRefundedPayloadSchema,
