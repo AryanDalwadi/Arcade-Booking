@@ -251,6 +251,47 @@ describe('booking ownership and pricing', () => {
     expect(forbidden.status).toBe(403);
   });
 
+  it('shows a higher machine price and does not save it until confirmed', async () => {
+    const row = {
+      id: '30000000-0000-4000-8000-000000000001',
+      user_id: '10000000-0000-4000-8000-000000000001',
+      machine_id: quote().machineId,
+      start_at: '2026-10-01T10:00:00.000Z',
+      duration_minutes: 60,
+      amount_cents: 24000,
+      currency: 'INR',
+      status: 'PENDING_PAYMENT',
+    };
+    const query = vi.fn(async (sql: string) => {
+      if (sql.includes('UPDATE bookings')) return { rows: [{ ...row, amount_cents: 36000 }], rowCount: 1 };
+      return { rows: [row], rowCount: 1 };
+    });
+    const origin = await serve({ query } as unknown as Postgres, {} as RedisAdapter, {
+      quote: vi.fn(async () => ({ ...quote(), amountCents: 36000 })),
+    });
+    const headers = {
+      'content-type': 'application/json',
+      'x-auth-subject': row.user_id,
+      'x-auth-roles': 'CUSTOMER',
+    };
+    const blocked = await fetch(`${origin}/v1/bookings/${row.id}`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ durationMinutes: 90 }),
+    });
+    expect(blocked.status).toBe(409);
+    expect(await blocked.json()).toMatchObject({ code: 'PRICE_INCREASE' });
+    expect(query.mock.calls.some(([sql]) => String(sql).includes('UPDATE bookings'))).toBe(false);
+
+    const saved = await fetch(`${origin}/v1/bookings/${row.id}`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ durationMinutes: 90, confirmPrice: true }),
+    });
+    expect(saved.status).toBe(200);
+    expect(query.mock.calls.some(([sql]) => String(sql).includes('UPDATE bookings'))).toBe(true);
+  });
+
   it('deletes an unpaid booking and cancels a confirmed one', async () => {
     const pending = {
       id: '30000000-0000-4000-8000-000000000001',

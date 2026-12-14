@@ -17,7 +17,7 @@ let acceptingTraffic = true;
 
 async function connectDependencies() {
   try {
-    await kafka.consume(['arcade.booking.created.v1','arcade.payment.completed.v1','arcade.payment.failed.v1','arcade.inventory.reserved.v1','arcade.inventory.rejected.v1'], (event) => handleEvent(db, event, projection, env.ANALYTICS_VENUE_ID));
+    await kafka.consume(['arcade.booking.created.v1','arcade.payment.completed.v1','arcade.payment.failed.v1','arcade.inventory.reserved.v1','arcade.inventory.rejected.v1','arcade.loyalty.earned.v1','arcade.loyalty.points-expiring.v1','arcade.loyalty.tier-changed.v1'], (event) => handleEvent(db, event, projection, env.ANALYTICS_VENUE_ID));
     dependencyReady = true;
   } catch (error) {
     dependencyReady = false;

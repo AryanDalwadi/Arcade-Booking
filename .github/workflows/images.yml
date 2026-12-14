@@ -58,6 +58,7 @@ jobs:
           - { name: notification, workspace: "@arcade/notification-service", path: "services/notification", dockerfile: "infra/docker/node.Dockerfile" }
           - { name: inventory, workspace: "@arcade/inventory-service", path: "services/inventory", dockerfile: "infra/docker/node.Dockerfile" }
           - { name: analytics, workspace: "@arcade/analytics-service", path: "services/analytics", dockerfile: "infra/docker/node.Dockerfile" }
+          - { name: loyalty, workspace: "@arcade/loyalty-service", path: "services/loyalty", dockerfile: "infra/docker/node.Dockerfile" }
     steps:
       - uses: actions/checkout@v4
       - name: Detect workspace and normalize image name

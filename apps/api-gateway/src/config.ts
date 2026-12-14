@@ -17,6 +17,7 @@ const envSchema = z.object({
   NOTIFICATION_SERVICE_URL: z.string().url().default('http://localhost:4006'),
   INVENTORY_SERVICE_URL: z.string().url().default('http://localhost:4005'),
   ANALYTICS_SERVICE_URL: z.string().url().default('http://localhost:4007'),
+  LOYALTY_SERVICE_URL: z.string().url().default('http://localhost:4108'),
   RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60_000),
   RATE_LIMIT_MAX: z.coerce.number().int().positive().default(120),
   RATE_LIMIT_STORE: z.enum(['memory', 'redis']).default('memory'),

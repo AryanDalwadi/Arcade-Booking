@@ -8,6 +8,7 @@ import { HomePage } from './pages/HomePage';
 import { LocationsPage } from './pages/LocationsPage';
 import { LoginPage } from './pages/LoginPage';
 import { PartiesPage } from './pages/PartiesPage';
+import { RewardsPage } from './pages/RewardsPage';
 import { VenuePage } from './pages/VenuePage';
 import { Shell } from './Shell';
 
@@ -25,14 +26,15 @@ export default function App() {
           <Route path="book" element={<BookPage />} />
           <Route path="login" element={<LoginPage />} />
           <Route path="account/bookings" element={<RequireAuth><AccountPage /></RequireAuth>} />
+          <Route path="account/rewards" element={<RequireAuth next="/account/rewards"><RewardsPage /></RequireAuth>} />
         </Route>
       </Routes>
     </AuthProvider>
   );
 }
 
-function RequireAuth({ children }: { children: ReactNode }) {
+function RequireAuth({ children, next = '/account/bookings' }: { children: ReactNode; next?: string }) {
   const { user } = useAuth();
-  if (!user) return <Navigate to="/login?next=/account/bookings" replace />;
+  if (!user) return <Navigate to={`/login?next=${next}`} replace />;
   return children;
 }

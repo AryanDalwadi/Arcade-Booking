@@ -22,6 +22,7 @@ import {
   toolbarPrimaryButtonClass,
 } from '../components/ui';
 import { createBooking, deleteBooking, fetchBookings, updateBooking, type BookingListItem } from '../features/bookingsSlice';
+import { AdminBookingDetail } from './AdminBookingDetail';
 import { confirmRazorpayCheckout, createCheckoutOrder, simulateCheckout, syncPaidBooking } from '../features/paymentsSlice';
 import { openRazorpayCheckout } from '../features/razorpayCheckout';
 import { fetchMachines } from '../features/catalogSlice';
@@ -48,7 +49,6 @@ export function BookingsPage({ portal }: { portal: 'customer' | 'admin' }) {
   const canAdd = portal === 'customer' || menuRights.canAdd;
   const canEdit = portal === 'customer' || menuRights.canEdit;
   const canDelete = portal === 'customer' || menuRights.canDelete;
-  const showActions = canEdit || canDelete;
   const { machines, status: machinesStatus } = useAppSelector((state) => state.catalog);
   const { users } = useAppSelector((state) => state.identity);
   const { bookings, listStatus, listError, mutationStatus, mutationError } =
@@ -63,10 +63,14 @@ export function BookingsPage({ portal }: { portal: 'customer' | 'admin' }) {
   const [playerFilter, setPlayerFilter] = useState('');
   const [machineFilter, setMachineFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+  const [addonFilter, setAddonFilter] = useState('');
   const [dense, setDense] = useState(false);
   const [pageSize, setPageSize] = useState(15);
   const [page, setPage] = useState(1);
   const [dialogMode, setDialogMode] = useState<DialogMode>('closed');
+  const [acceptHigherPrice, setAcceptHigherPrice] = useState(false);
   const [selected, setSelected] = useState<BookingListItem | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<BookingListItem | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
@@ -75,6 +79,7 @@ export function BookingsPage({ portal }: { portal: 'customer' | 'admin' }) {
   const [startAt, setStartAt] = useState('');
   const [durationMinutes, setDurationMinutes] = useState(60);
   const [paidBookingIds, setPaidBookingIds] = useState<string[]>([]);
+  const [detail, setDetail] = useState<BookingListItem | null>(null);
 
   useEffect(() => {
     void dispatch(fetchMachines());
@@ -151,8 +156,13 @@ export function BookingsPage({ portal }: { portal: 'customer' | 'admin' }) {
   const filtered = useMemo(() => {
     const playerTerm = playerFilter.trim().toLowerCase();
     const machineTerm = machineFilter.trim().toLowerCase();
+    const addonTerm = addonFilter.trim().toLowerCase();
     return visibleBookings.filter((booking) => {
       if (statusFilter !== 'ALL' && booking.status !== statusFilter) return false;
+      const day = booking.startAt.slice(0, 10);
+      if (fromDate && day < fromDate) return false;
+      if (toDate && day > toDate) return false;
+      if (addonTerm && !(booking.addons ?? []).some((line) => line.name.toLowerCase().includes(addonTerm))) return false;
       if (machineTerm) {
         const machineName = bookingLabel(booking, machines);
         if (!machineName.toLowerCase().includes(machineTerm)) return false;
@@ -163,7 +173,7 @@ export function BookingsPage({ portal }: { portal: 'customer' | 'admin' }) {
       }
       return true;
     });
-  }, [visibleBookings, statusFilter, machineFilter, playerFilter, machines, portal, users]);
+  }, [visibleBookings, statusFilter, machineFilter, playerFilter, addonFilter, fromDate, toDate, machines, portal, users]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const currentPage = Math.min(page, totalPages);
@@ -184,6 +194,7 @@ export function BookingsPage({ portal }: { portal: 'customer' | 'admin' }) {
 
   function openEdit(booking: BookingListItem) {
     if (!booking.machineId) return;
+    setAcceptHigherPrice(false);
     setSelected(booking);
     setCustomerId(booking.userId);
     setMachineId(booking.machineId);
@@ -195,6 +206,7 @@ export function BookingsPage({ portal }: { portal: 'customer' | 'admin' }) {
   function closeDialog() {
     setDialogMode('closed');
     setSelected(null);
+    setAcceptHigherPrice(false);
   }
 
   async function saveBooking(event: FormEvent) {
@@ -219,13 +231,17 @@ export function BookingsPage({ portal }: { portal: 'customer' | 'admin' }) {
           machineId,
           startAt: startIso,
           durationMinutes,
+          confirmPrice: acceptHigherPrice,
         })).unwrap();
         setSuccessMessage('Booking updated successfully.');
       }
+      setAcceptHigherPrice(false);
       closeDialog();
       await dispatch(fetchBookings(portal === 'admin' ? undefined : user.id));
-    } catch {
-      // mutationError is shown in the dialog
+    } catch (error) {
+      if (error && typeof error === 'object' && 'code' in error && error.code === 'PRICE_INCREASE') {
+        setAcceptHigherPrice(true);
+      }
     }
   }
 
@@ -280,7 +296,7 @@ export function BookingsPage({ portal }: { portal: 'customer' | 'admin' }) {
 
   const cellClass = dense ? `${tdClass} !py-2` : tdClass;
   const loading = listStatus === 'loading' || listStatus === 'idle';
-  const columnCount = (portal === 'admin' ? 1 : 0) + (showActions ? 1 : 0) + 6;
+  const columnCount = (portal === 'admin' ? 1 : 0) + 7;
 
   return (
     <>
@@ -301,6 +317,17 @@ export function BookingsPage({ portal }: { portal: 'customer' | 'admin' }) {
           )}
           <FilterTextInput label="Machine / party" value={machineFilter} onChange={(value) => { setMachineFilter(value); setPage(1); }} placeholder="Filter machine or party…" />
           <FilterSelect label="Status" value={statusFilter} onChange={(value) => { setStatusFilter(value); setPage(1); }} options={statusOptions} />
+          {portal === 'admin' && (
+            <>
+              <FilterTextInput label="Add-on" value={addonFilter} onChange={(value) => { setAddonFilter(value); setPage(1); }} placeholder="Filter add-on…" />
+              <label className="grid gap-1 text-xs text-mist">From
+                <input className="rounded-xl border border-line bg-void px-3 py-2 text-sm text-ink" type="date" value={fromDate} onChange={(event) => { setFromDate(event.target.value); setPage(1); }} />
+              </label>
+              <label className="grid gap-1 text-xs text-mist">To
+                <input className="rounded-xl border border-line bg-void px-3 py-2 text-sm text-ink" type="date" value={toDate} onChange={(event) => { setToDate(event.target.value); setPage(1); }} />
+              </label>
+            </>
+          )}
         </div>
       </FilterBar>
 
@@ -330,7 +357,7 @@ export function BookingsPage({ portal }: { portal: 'customer' | 'admin' }) {
           <table className={tableClass}>
             <thead>
               <tr>
-                {showActions && <th className={thClass}>Actions</th>}
+                <th className={thClass}>Actions</th>
                 <th className={thClass}>Sr. No.</th>
                 {portal === 'admin' && <th className={thClass}>User</th>}
                 <th className={thClass}>Machine / party</th>
@@ -352,17 +379,23 @@ export function BookingsPage({ portal }: { portal: 'customer' | 'admin' }) {
                 const removable = canDelete && !captured && booking.status !== 'CANCELLED';
                 return (
                   <tr key={booking.id} className="hover:bg-white/2">
-                    {showActions && (
-                      <td className={cellClass}>
-                        <div className="flex flex-wrap gap-x-3 gap-y-1">
-                          {editable && <button type="button" className={textButtonClass} onClick={() => openEdit(booking)}>Edit</button>}
-                          {removable && <button type="button" className={textButtonClass} onClick={() => setDeleteTarget(booking)}>Delete</button>}
-                        </div>
-                      </td>
-                    )}
+                    <td className={cellClass}>
+                      <div className="flex flex-wrap gap-x-3 gap-y-1">
+                        <button type="button" className={textButtonClass} onClick={() => setDetail(booking)}>Details</button>
+                        {editable && <button type="button" className={textButtonClass} onClick={() => openEdit(booking)}>Edit</button>}
+                        {removable && <button type="button" className={textButtonClass} onClick={() => setDeleteTarget(booking)}>Delete</button>}
+                      </div>
+                    </td>
                     <td className={cellClass}>{(currentPage - 1) * pageSize + index + 1}</td>
                     {portal === 'admin' && <td className={cellClass}>{userLabel(booking.userId, users)}</td>}
-                    <td className={cellClass}>{bookingLabel(booking, machines)}</td>
+                    <td className={cellClass}>
+                      <div>{bookingLabel(booking, machines)}</div>
+                      {(booking.addons ?? []).length > 0 && (
+                        <div className="mt-1 text-xs text-muted">
+                          {booking.addons?.map((line) => `${line.name} × ${line.quantity}`).join(', ')}
+                        </div>
+                      )}
+                    </td>
                     <td className={cellClass}>{new Date(booking.startAt).toLocaleString()}</td>
                     <td className={cellClass}>{booking.durationMinutes} min</td>
                     <td className={cellClass}>{formatMoney(booking.amountCents, booking.currency)}</td>
@@ -402,6 +435,17 @@ export function BookingsPage({ portal }: { portal: 'customer' | 'admin' }) {
       )}
 
       <Modal
+        open={detail !== null}
+        wide
+        title={detail ? bookingLabel(detail, machines) : 'Booking'}
+        subtitle={detail && portal === 'admin' ? userLabel(detail.userId, users) : undefined}
+        onClose={() => setDetail(null)}
+        footer={<button type="button" className={secondaryButtonClass()} onClick={() => setDetail(null)}>Close</button>}
+      >
+        {detail && <AdminBookingDetail booking={detail} />}
+      </Modal>
+
+      <Modal
         open={dialogMode !== 'closed'}
         title={dialogMode === 'create' ? 'New booking' : 'Edit booking'}
         subtitle={dialogMode === 'edit' ? selected?.id : undefined}
@@ -410,7 +454,7 @@ export function BookingsPage({ portal }: { portal: 'customer' | 'admin' }) {
           <>
             <button type="button" className={secondaryButtonClass()} onClick={closeDialog}>Cancel</button>
             <button type="submit" form="booking-form" className={primaryButtonClass('w-auto min-w-[88px]')} disabled={mutationStatus === 'loading' || !machineId}>
-              {mutationStatus === 'loading' ? 'Saving…' : 'Save'}
+              {mutationStatus === 'loading' ? 'Saving…' : acceptHigherPrice ? 'Save the higher price' : 'Save'}
             </button>
           </>
         )}
@@ -450,7 +494,8 @@ export function BookingsPage({ portal }: { portal: 'customer' | 'admin' }) {
             Duration in minutes *
             <input className={inputClass} type="number" min={15} max={480} step={15} value={durationMinutes} onChange={(event) => setDurationMinutes(event.target.valueAsNumber)} required />
           </label>
-          <p className={noteClass}>The final amount is calculated from Catalog pricing. Unpaid bookings can be edited. A confirmed booking is cancelled instead of removed.</p>
+          <p className={noteClass}>The final amount is calculated from Catalog pricing. A higher price is saved only after you confirm it. A confirmed booking is cancelled instead of removed.</p>
+          {acceptHigherPrice && <p className="text-sm text-amber-200">This change costs more. Save the higher price only if the customer agrees.</p>}
           {mutationError && <div className={errorClass} role="alert">{mutationError}</div>}
         </form>
       </Modal>

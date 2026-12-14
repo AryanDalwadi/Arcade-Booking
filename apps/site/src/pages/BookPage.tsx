@@ -18,6 +18,9 @@ export function BookPage() {
   const [start, setStart] = useState('');
   const [duration, setDuration] = useState(60);
   const [quote, setQuote] = useState<MachineQuote | null>(null);
+  const [couponCode, setCouponCode] = useState('');
+  const [priced, setPriced] = useState<{ payableCents: number; promotionDiscountCents: number; couponDiscountCents: number; promotion: { name: string } | null; coupon: { code: string } | null; currency: string } | null>(null);
+  const [publicOffers, setPublicOffers] = useState<Array<{ id: string; name: string }>>([]);
   const [error, setError] = useState('');
   const [done, setDone] = useState('');
   const [pending, setPending] = useState(false);
@@ -36,6 +39,43 @@ export function BookPage() {
       .then(setQuote)
       .catch(() => setQuote(null));
   }, [mode, machineId, duration]);
+
+  useEffect(() => {
+    if (mode !== 'machine') return;
+    api<Array<{ id: string; name: string }>>('/api/booking/offers')
+      .then(setPublicOffers)
+      .catch(() => setPublicOffers([]));
+  }, [mode]);
+
+  useEffect(() => {
+    if (mode !== 'machine' || !machineId || !start) {
+      setPriced(null);
+      return;
+    }
+    let cancelled = false;
+    api<{ payableCents: number; promotionDiscountCents: number; couponDiscountCents: number; promotion: { name: string } | null; coupon: { code: string } | null; currency: string }>('/api/booking/coupon-preview', {
+      method: 'POST',
+      body: JSON.stringify({
+        machineId,
+        durationMinutes: duration,
+        startAt: new Date(start).toISOString(),
+        ...(couponCode.trim() ? { couponCode: couponCode.trim() } : {}),
+      }),
+    }, token).then((next) => {
+      if (!cancelled) {
+        setPriced(next);
+        setError('');
+      }
+    }).catch((reason: Error) => {
+      if (!cancelled) {
+        setPriced(null);
+        if (couponCode.trim()) setError(reason.message);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [mode, machineId, duration, start, couponCode, token]);
 
   async function ensureSession(form: FormData) {
     if (user && token) return token;
@@ -62,7 +102,12 @@ export function BookPage() {
       const startAt = new Date(start).toISOString();
       const created = await api<{ id: string }>('/api/booking/bookings', {
         method: 'POST',
-        body: JSON.stringify({ machineId, startAt, durationMinutes: duration }),
+        body: JSON.stringify({
+          machineId,
+          startAt,
+          durationMinutes: duration,
+          ...(couponCode.trim() ? { couponCode: couponCode.trim() } : {}),
+        }),
       }, session);
       await payForBooking(created.id, session);
       setDone('Booking confirmed. Payment received.');
@@ -96,11 +141,17 @@ export function BookPage() {
             <input required type="datetime-local" value={start} onChange={(event) => setStart(event.target.value)} className={fieldClass} />
           </label>
           <Select label="Duration" value={String(duration)} onChange={(value) => setDuration(Number(value))} options={[['30', '30 min'], ['60', '60 min'], ['90', '90 min'], ['120', '120 min']]} />
+          <label className="block text-sm">Coupon
+            <input value={couponCode} onChange={(event) => setCouponCode(event.target.value.toUpperCase())} placeholder="Code" autoComplete="off" className={fieldClass} />
+          </label>
         </div>
       </div>
       <aside className="h-fit space-y-4 rounded-3xl border border-line bg-panel p-5">
         <h2 className="font-display text-2xl">Lane total</h2>
-        <p className="font-display text-4xl text-mint">{quote ? formatMoney(quote.amountCents, quote.currency) : '—'}</p>
+        <p className="font-display text-4xl text-mint">{priced ? formatMoney(priced.payableCents, priced.currency) : quote ? formatMoney(quote.amountCents, quote.currency) : '—'}</p>
+        {publicOffers.map((offer) => <p key={offer.id} className="text-sm text-mint">{offer.name}</p>)}
+        {priced?.promotion && priced.promotionDiscountCents > 0 && <p className="text-sm text-mint">{priced.promotion.name} −{formatMoney(priced.promotionDiscountCents, priced.currency)}</p>}
+        {priced?.coupon && priced.couponDiscountCents > 0 && <p className="text-sm text-mint">{priced.coupon.code} −{formatMoney(priced.couponDiscountCents, priced.currency)}</p>}
         {!user && (
           <div className="space-y-3 border-t border-line pt-4">
             <p className="text-sm text-muted">Sign in or register to hold this booking.</p>

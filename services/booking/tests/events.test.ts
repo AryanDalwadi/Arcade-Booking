@@ -26,7 +26,7 @@ describe('booking payment and inventory events', () => {
     expect(String(query.mock.calls[0]?.[0])).toContain('PAYMENT_FAILED');
   });
 
-  it('does not confirm a late payment after the booking already failed', async () => {
+  it('confirms an expired booking when the captured payment arrives', async () => {
     const query = vi.fn(async () => ({ rows: [], rowCount: 1 }));
     await handleBookingEvent({ query } as unknown as Postgres, {
       eventId: randomUUID(),
@@ -43,6 +43,8 @@ describe('booking payment and inventory events', () => {
         status: 'COMPLETED',
       },
     });
-    expect(String(query.mock.calls[0]?.[0])).toContain("status IN ('PAYMENT_FAILED', 'CANCELLED', 'EXPIRED')");
+    const sql = String(query.mock.calls[0]?.[0]);
+    expect(sql).toContain("WHEN $2='COMPLETED' AND status IN ('PENDING_PAYMENT', 'EXPIRED', 'PAYMENT_FAILED') THEN 'CONFIRMED'");
+    expect(sql).toContain("WHEN $2='FAILED' AND status='PENDING_PAYMENT' THEN 'PAYMENT_FAILED'");
   });
 });

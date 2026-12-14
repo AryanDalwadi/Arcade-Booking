@@ -1,9 +1,13 @@
 import { Router } from 'express';
 import {
   bookingCreatedEventSchema,
+  bookingRescheduledEventSchema,
   eventEnvelopeSchema,
   eventTypes,
   inventoryRejectedEventSchema,
+  loyaltyEarnedEventSchema,
+  loyaltyExpiringEventSchema,
+  loyaltyTierChangedEventSchema,
   paymentCompletedEventSchema,
   paymentFailedEventSchema,
 } from '@arcade/contracts';
@@ -25,6 +29,16 @@ function templateFor(event: unknown): MailMessage | null {
       text: `We received booking ${parsed.payload.id} for ${parsed.payload.durationMinutes} minutes. Complete Razorpay test checkout to confirm the reservation.`,
     };
   }
+  if (type === eventTypes.bookingRescheduled) {
+    const parsed = bookingRescheduledEventSchema.parse(event);
+    const email = parsed.payload.customerEmail;
+    if (!email) return null;
+    return {
+      to: email,
+      subject: 'Arcade booking rescheduled',
+      text: `Your booking ${parsed.payload.bookingId} moved from ${parsed.payload.fromStartAt} to ${parsed.payload.toStartAt}.`,
+    };
+  }
   if (type === eventTypes.paymentCompleted) {
     const parsed = paymentCompletedEventSchema.parse(event);
     const email = parsed.payload.customerEmail;
@@ -43,6 +57,33 @@ function templateFor(event: unknown): MailMessage | null {
       to: email,
       subject: 'Arcade payment failed',
       text: `Payment for booking ${parsed.payload.bookingId} failed. You can retry checkout from My Bookings.`,
+    };
+  }
+  if (type === eventTypes.loyaltyEarned) {
+    const parsed = loyaltyEarnedEventSchema.parse(event);
+    if (!parsed.payload.customerEmail) return null;
+    return {
+      to: parsed.payload.customerEmail,
+      subject: 'Arcade reward points earned',
+      text: `You earned ${parsed.payload.points} reward points${parsed.payload.bookingId ? ` from booking ${parsed.payload.bookingId}` : ''}.`,
+    };
+  }
+  if (type === eventTypes.loyaltyExpiring) {
+    const parsed = loyaltyExpiringEventSchema.parse(event);
+    if (!parsed.payload.customerEmail) return null;
+    return {
+      to: parsed.payload.customerEmail,
+      subject: 'Arcade reward points expired',
+      text: `${parsed.payload.points} reward points expired on ${parsed.payload.expiresAt}.`,
+    };
+  }
+  if (type === eventTypes.loyaltyTierChanged) {
+    const parsed = loyaltyTierChangedEventSchema.parse(event);
+    if (!parsed.payload.customerEmail) return null;
+    return {
+      to: parsed.payload.customerEmail,
+      subject: 'Your Arcade rewards tier changed',
+      text: `Your rewards tier is now ${parsed.payload.toTier}${parsed.payload.fromTier ? ` (was ${parsed.payload.fromTier})` : ''}.`,
     };
   }
   if (type === eventTypes.inventoryRejected) {

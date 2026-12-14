@@ -21,6 +21,7 @@ COPY services/payment/package.json services/payment/
 COPY services/notification/package.json services/notification/
 COPY services/inventory/package.json services/inventory/
 COPY services/analytics/package.json services/analytics/
+COPY services/loyalty/package.json services/loyalty/
 RUN npm ci
 
 COPY packages/contracts packages/contracts

@@ -6,7 +6,10 @@ import { BookingsPage } from './pages/BookingsPage';
 import { BookingRulesPage } from './pages/BookingRulesPage';
 import { CatalogPage } from './pages/CatalogPage';
 import { DashboardPage } from './pages/DashboardPage';
+import { CouponsPage } from './pages/CouponsPage';
+import { LoyaltyPage } from './pages/LoyaltyPage';
 import { ForbiddenPage } from './pages/ForbiddenPage';
+import { AddonsPage } from './pages/AddonsPage';
 import { InclusionsPage } from './pages/InclusionsPage';
 import { MenuRightsPage } from './pages/MenuRightsPage';
 import { MenusPage } from './pages/MenusPage';
@@ -53,10 +56,13 @@ export default function App() {
         <Route path="venues" element={<VenuesPage />} />
         <Route path="party-types" element={<PartyTypesPage />} />
         <Route path="inclusions" element={<InclusionsPage />} />
+        <Route path="addons" element={<AddonsPage />} />
         <Route path="package-defaults" element={<PackageDefaultsPage />} />
         <Route path="booking-rules" element={<BookingRulesPage />} />
         <Route path="bookings" element={<BookingsPage portal="admin" />} />
         <Route path="notifications" element={<NotificationsPage />} />
+        <Route path="loyalty" element={<LoyaltyPage />} />
+        <Route path="coupons" element={<CouponsPage />} />
         <Route path="*" element={<UnmappedMenuPage />} />
       </Route>
       <Route path="/forbidden" element={<ForbiddenPage />} />

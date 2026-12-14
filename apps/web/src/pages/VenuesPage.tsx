@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { Inclusion, PackageTemplate, PartyRoom, PartyType, Venue, VenueBlackout, VenueHour, VenuePackage } from '@arcade/contracts';
+import type { Inclusion, PackageTemplate, PartyAddon, PartyRoom, PartyType, Venue, VenueAddonOffer, VenueBlackout, VenueHour, VenuePackage } from '@arcade/contracts';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { Modal } from '../components/Modal';
 import {
@@ -12,6 +12,7 @@ import {
   type PackageDraft,
 } from '../components/PackageFields';
 import {
+  AppCheckbox,
   CheckboxField,
   PageTitle,
   ResourceMessage,
@@ -40,7 +41,10 @@ import {
   formatInr,
   listBlackouts,
   listHours,
+  listAddons,
   listInclusions,
+  listVenueAddons,
+  saveVenueAddons,
   listPackageTemplates,
   listPartyTypes,
   listRooms,
@@ -656,6 +660,8 @@ function VenueSetup({
             )}
           </div>
 
+          <VenueAddons venueId={venue.id} canEdit={canEdit} onNotice={onNotice} />
+
           <div className={`${panelClass} grid gap-4`}>
             <h3 className="m-0 text-lg">Weekly hours</h3>
             <p className={noteClass}>Customers can reserve one-hour slots inside these hours. New venues start at 11:00–21:00 every day.</p>
@@ -754,4 +760,172 @@ function mergeHours(rows: VenueHour[]): VenueHour[] {
 function inclusionLabel(ids: string[], inclusions: Inclusion[]) {
   const names = inclusions.filter((item) => ids.includes(item.id)).map((item) => item.name);
   return names.length > 0 ? names.join(', ') : 'No inclusions selected';
+}
+
+function VenueAddons({ venueId, canEdit, onNotice }: { venueId: string; canEdit: boolean; onNotice: (message: string) => void }) {
+  const [catalog, setCatalog] = useState<PartyAddon[]>([]);
+  const [attached, setAttached] = useState<Record<string, VenueAddonDraft>>({});
+  const [toppingStock, setToppingStock] = useState<Record<string, string>>({});
+  const [status, setStatus] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    setStatus('loading');
+    Promise.all([listAddons(), listVenueAddons(venueId)])
+      .then(([addons, offers]) => {
+        setCatalog(addons.filter((item) => item.active));
+        setAttached(Object.fromEntries(offers.map((offer) => [offer.id, draftFromOffer(offer, addons)])));
+        const stocks: Record<string, string> = {};
+        for (const offer of offers) {
+          for (const topping of offer.toppings ?? []) {
+            const key = topping.name.trim().toLowerCase();
+            if (topping.stockQty !== null && stocks[key] === undefined) stocks[key] = String(topping.stockQty);
+          }
+        }
+        setToppingStock(stocks);
+        setStatus('ready');
+      })
+      .catch((loadError) => {
+        setError(errorMessage(loadError, 'Add-ons could not be loaded'));
+        setStatus('failed');
+      });
+  }, [venueId]);
+
+  function update(id: string, patch: Partial<VenueAddonDraft>) {
+    setAttached((current) => {
+      const previous = current[id] ?? { price: '', stock: '', active: true, on: true, sizes: {} };
+      return { ...current, [id]: { ...previous, ...patch } };
+    });
+  }
+
+  function wholeStock(value: string, label: string) {
+    if (value.trim() === '') return null;
+    const stockQty = Number(value);
+    if (!Number.isInteger(stockQty) || stockQty < 0) throw new Error(`${label} must be a whole number`);
+    return stockQty;
+  }
+
+  async function save() {
+    setSaving(true);
+    setError(null);
+    try {
+      const addons = Object.entries(attached).flatMap(([addonId, row]) => {
+        if (!row.on) return [];
+        const addon = catalog.find((item) => item.id === addonId);
+        const priceCents = row.price.trim() === '' ? null : centsFromRupees(row.price);
+        if (row.price.trim() !== '' && priceCents === null) throw new Error('Enter prices in rupees');
+        return [{
+          addonId,
+          priceCents,
+          stockQty: wholeStock(row.stock, 'Stock'),
+          active: row.active,
+          sizes: (addon?.sizes ?? []).map((size) => ({
+            sizeId: size.id,
+            stockQty: wholeStock(row.sizes[size.id] ?? '', `${addon?.name ?? 'Size'} ${size.name} stock`),
+          })),
+        }];
+      });
+      const toppingNames = new Map<string, string>();
+      for (const addon of catalog) {
+        if (!attached[addon.id]?.on) continue;
+        for (const topping of addon.toppings ?? []) toppingNames.set(topping.name.trim().toLowerCase(), topping.name.trim());
+      }
+      const toppings = [...toppingNames.entries()].map(([key, name]) => ({
+        name,
+        stockQty: wholeStock(toppingStock[key] ?? '', `${name} stock`),
+      }));
+      await saveVenueAddons(venueId, { addons, toppings });
+      onNotice('Venue add-ons saved.');
+    } catch (saveError) {
+      setError(errorMessage(saveError, 'Add-ons could not be saved'));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const sharedToppings = new Map<string, string>();
+  for (const addon of catalog) {
+    if (!attached[addon.id]?.on) continue;
+    for (const topping of addon.toppings ?? []) sharedToppings.set(topping.name.trim().toLowerCase(), topping.name.trim());
+  }
+
+  return (
+    <div className={`${panelClass} grid gap-4`}>
+      <h3 className="m-0 text-lg">Add-ons</h3>
+      <p className={noteClass}>Tick the name to sell it at this venue. Leave price blank to use the catalog price. Leave stock blank for unlimited. Pizza stock is the daily total. Size stock and topping stock are optional daily limits.</p>
+      {status === 'loading' && <ResourceMessage kind="loading">Loading add-ons…</ResourceMessage>}
+      {status === 'failed' && <ResourceMessage kind="error">{error}</ResourceMessage>}
+      {status === 'ready' && catalog.length === 0 && <p className={noteClass}>Create add-ons on the Add-ons screen first.</p>}
+      {status === 'ready' && catalog.length > 0 && (
+        <div className="grid gap-3">
+          {catalog.map((addon) => {
+            const row = attached[addon.id] ?? { price: '', stock: '', active: true, on: false, sizes: {} };
+            return (
+              <div key={addon.id} className="grid gap-2">
+                <div className="grid items-center gap-2 sm:grid-cols-[1.4fr_120px_120px_auto]">
+                  <div className="flex items-center gap-2 text-sm">
+                    <AppCheckbox checked={row.on} disabled={!canEdit} onChange={(checked) => update(addon.id, { on: checked })} aria-label={`Offer ${addon.name} at this venue`} />
+                    <span>{addon.name}</span>
+                  </div>
+                  <input className={inputClass} aria-label={`${addon.name} price`} placeholder="Price ₹" value={row.price} disabled={!canEdit} onChange={(event) => update(addon.id, { price: event.target.value, on: true })} />
+                  <input className={inputClass} aria-label={`${addon.name} stock`} placeholder="Stock" value={row.stock} disabled={!canEdit} onChange={(event) => update(addon.id, { stock: event.target.value, on: true })} />
+                  <div className="flex items-center gap-2 text-sm">
+                    <AppCheckbox checked={row.active} disabled={!canEdit} onChange={(checked) => update(addon.id, { active: checked, on: true })} aria-label={`${addon.name} active`} />
+                    <span>Active</span>
+                  </div>
+                </div>
+                {row.on && (addon.sizes ?? []).length > 0 && (
+                  <div className="grid gap-2 pl-7 sm:grid-cols-2">
+                    {(addon.sizes ?? []).map((size) => (
+                      <label key={size.id} className="grid gap-1 text-xs text-muted">
+                        {size.name} stock
+                        <input className={inputClass} aria-label={`${addon.name} ${size.name} stock`} placeholder="Unlimited" value={row.sizes[size.id] ?? ''} disabled={!canEdit} onChange={(event) => update(addon.id, { sizes: { ...row.sizes, [size.id]: event.target.value }, on: true })} />
+                      </label>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+          {sharedToppings.size > 0 && (
+            <div className="grid gap-2">
+              <p className="m-0 text-sm font-semibold">Topping stock</p>
+              <p className={noteClass}>One pool for the venue. Cheese on every pizza uses the same count. Blank means unlimited.</p>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {[...sharedToppings.entries()].map(([key, name]) => (
+                  <label key={key} className="grid gap-1 text-xs text-muted">
+                    {name}
+                    <input className={inputClass} aria-label={`${name} stock`} placeholder="Unlimited" value={toppingStock[key] ?? ''} disabled={!canEdit} onChange={(event) => setToppingStock((current) => ({ ...current, [key]: event.target.value }))} />
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
+          {error && <p className="text-sm text-danger">{error}</p>}
+          {canEdit && <button type="button" className={secondaryButtonClass()} disabled={saving} onClick={() => void save()}>{saving ? 'Saving…' : 'Save add-ons'}</button>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+type VenueAddonDraft = { price: string; stock: string; active: boolean; on: boolean; sizes: Record<string, string> };
+
+function draftFromOffer(offer: VenueAddonOffer, catalog: PartyAddon[]) {
+  const base = catalog.find((item) => item.id === offer.id);
+  const override = base && offer.unitPriceCents !== base.unitPriceCents;
+  return {
+    price: override ? (offer.unitPriceCents / 100).toString() : '',
+    stock: offer.stockQty === null ? '' : String(offer.stockQty),
+    active: offer.active,
+    on: true,
+    sizes: Object.fromEntries((offer.sizes ?? []).map((size) => [size.id, size.stockQty === null ? '' : String(size.stockQty)])),
+  };
+}
+
+function centsFromRupees(value: string): number | null {
+  const amount = Number(value);
+  if (!Number.isFinite(amount) || amount < 0) return null;
+  return Math.round(amount * 100);
 }

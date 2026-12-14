@@ -93,17 +93,76 @@ describe('public site', () => {
       };
     }));
     render(
-      <MemoryRouter initialEntries={['/parties']}>
+      <MemoryRouter initialEntries={['/parties/BIRTHDAY']}>
         <App />
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText('Select a venue for availability and price.')).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Book this package' })).not.toBeInTheDocument();
-
-    fireEvent.change(screen.getByLabelText('Book a party at'), { target: { value: venue.id } });
-
-    expect(await screen.findByRole('link', { name: 'Book this package' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Choose a location' })).toBeInTheDocument();
     expect(screen.queryByText('Select a venue for availability and price.')).not.toBeInTheDocument();
+    expect(await screen.findByRole('option', { name: 'Ambience · Gurugram' })).toBeInTheDocument();
+  });
+
+  it('shows a held party slot from the month availability calendar', async () => {
+    const viewed = new Date();
+    const year = viewed.getFullYear();
+    const month = viewed.getMonth();
+    const last = new Date(year, month + 1, 0).getDate();
+    const date = `${year}-${String(month + 1).padStart(2, '0')}-${String(last).padStart(2, '0')}`;
+    const pack = {
+      id: 'b1000000-0000-4000-8000-000000000001',
+      venueId: venue.id,
+      code: 'LITE',
+      name: 'Lite',
+      description: 'Arcade play',
+      pricePerPersonCents: 49900,
+      currency: 'INR',
+      minGuests: 10,
+      maxGuests: 40,
+      durationMinutes: 60,
+      sortOrder: 1,
+      active: true,
+      inclusionIds: [],
+    };
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      const data = url.includes('/addons')
+        ? []
+        : url.includes('/party-availability')
+        ? {
+          timezone: 'Asia/Kolkata',
+          days: [{
+            date,
+            state: 'PARTIAL',
+            slots: [
+              { clock: '11:00', state: 'AVAILABLE' },
+              { clock: '15:00', state: 'TEMPORARILY_HELD' },
+              { clock: '19:00', state: 'BOOKED' },
+            ],
+          }],
+        }
+        : url.includes('/packages')
+          ? [pack]
+          : url.includes('/package-templates')
+            ? [pack]
+            : url.includes('/booking-rules')
+              ? { holdMinutes: 10, paymentGraceMinutes: 10, minGuests: 10, slotMinutes: 60, refundPolicy: 'Cancel 48 hours ahead.' }
+              : url.includes('/venues')
+                ? [venue]
+                : [];
+      return { ok: true, status: 200, json: async () => ({ success: true, data }) };
+    }));
+    render(
+      <MemoryRouter initialEntries={[`/book?mode=party&package=LITE&venue=${venue.id}`]}>
+        <App />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('Partially available')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: `${last} partially available` }));
+    expect(await screen.findByRole('button', { name: /11:00AM/ })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Midday' }));
+    expect(await screen.findByText('Temporarily held')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /3:00PM/ })).toBeDisabled();
   });
 });
