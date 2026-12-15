@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { ApiSuccess } from '@arcade/contracts';
 import { api } from '../api';
+import { fieldClass, inputClass, textButtonClass } from '../components/ui';
 import type { BookingListItem } from '../features/bookingsSlice';
 
 type Change = {
@@ -46,7 +47,7 @@ type RefundRow = {
 
 type PointEntry = { bookingId?: string | null; type: string; points: number };
 
-export function AdminBookingDetail(props: { booking: BookingListItem }) {
+export function AdminBookingDetail(props: { booking: BookingListItem; canDecide?: boolean; onChanged?: () => void }) {
   const booking = props.booking;
   const [promotionName, setPromotionName] = useState<string | null>(null);
   const [changes, setChanges] = useState<Change[] | null>(null);
@@ -113,7 +114,7 @@ export function AdminBookingDetail(props: { booking: BookingListItem }) {
           {refunds?.map((refund) => (
             <p key={refund.id}>
               Refund · {money(refund.amountCents)} · {refund.status.replaceAll('_', ' ')}
-              {refund.reason?.startsWith('RESCHEDULE') ? ' · reschedule' : refund.reason ? ` · ${refund.reason}` : ''}
+              {refund.reason?.startsWith('RESCHEDULE') ? ' · reschedule' : refund.reason?.startsWith('CANCELLATION') ? ' · cancellation' : refund.reason ? ` · ${refund.reason}` : ''}
               {` · ${new Date(refund.createdAt).toLocaleString()}`}
             </p>
           ))}
@@ -126,7 +127,144 @@ export function AdminBookingDetail(props: { booking: BookingListItem }) {
           {changes?.map((change) => <ChangeBlock key={change.id} change={change} money={money} />)}
         </div>
       </section>
+      <CancellationSection
+        bookingId={booking.id}
+        ownerId={booking.userId}
+        bookingStatus={booking.status}
+        canDecide={Boolean(props.canDecide)}
+        onChanged={props.onChanged}
+      />
     </div>
+  );
+}
+
+type CancellationRow = {
+  id: string;
+  status: string;
+  reason: string;
+  note: string | null;
+  requestedBy: string;
+  decidedBy: string | null;
+  cutoffHours: number;
+  mode: string;
+  feePercent: number;
+  feeCents: number;
+  refundCents: number;
+  currency: string;
+  refundId: string | null;
+  decisionNote: string | null;
+  createdAt: string;
+  decidedAt: string | null;
+  message: string;
+};
+
+function CancellationSection(props: {
+  bookingId: string;
+  ownerId: string;
+  bookingStatus: string;
+  canDecide: boolean;
+  onChanged?: () => void;
+}) {
+  const [rows, setRows] = useState<CancellationRow[] | null>(null);
+  const [refunds, setRefunds] = useState<RefundRow[]>([]);
+  const [error, setError] = useState('');
+  const [note, setNote] = useState('');
+  const [refundRupees, setRefundRupees] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [reload, setReload] = useState(0);
+  const open = rows?.find((row) => row.status === 'REQUESTED');
+  const money = (cents: number, currency: string) => formatMoney(cents, currency);
+
+  useEffect(() => {
+    let live = true;
+    Promise.all([
+      api<ApiSuccess<CancellationRow[]>>(`/api/booking/bookings/${props.bookingId}/cancellations`),
+      api<ApiSuccess<RefundRow[]>>(`/api/payment/refunds/by-booking/${props.bookingId}`).catch(() => ({ data: [] as RefundRow[] })),
+    ]).then(([history, refundRows]) => {
+      if (!live) return;
+      setRows(history.data);
+      setRefunds(refundRows.data);
+    }).catch((reason: Error) => {
+      if (live) setError(reason.message);
+    });
+    return () => { live = false; };
+  }, [props.bookingId, reload]);
+
+  async function decide(decision: 'APPROVE' | 'REJECT') {
+    if (!open) return;
+    const body: { decision: 'APPROVE' | 'REJECT'; note?: string; refundCents?: number } = { decision };
+    if (note.trim()) body.note = note.trim();
+    if (decision === 'APPROVE' && refundRupees.trim()) {
+      const rupees = Number(refundRupees);
+      if (!Number.isFinite(rupees) || rupees < 0) {
+        setError('Enter a refund amount in rupees.');
+        return;
+      }
+      body.refundCents = Math.round(rupees * 100);
+    }
+    setBusy(true);
+    setError('');
+    try {
+      await api(`/api/booking/bookings/${props.bookingId}/cancellations/${open.id}/decide`, {
+        method: 'POST',
+        body: JSON.stringify(body),
+      });
+      setNote('');
+      setRefundRupees('');
+      setReload((value) => value + 1);
+      props.onChanged?.();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'The cancellation could not be updated');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section>
+      <p className="font-semibold">Cancellation</p>
+      {error && <p className="mt-2 text-rose-300">{error}</p>}
+      {rows && rows.length === 0 && <p className="mt-2 text-muted">No cancellation request.</p>}
+      <div className="mt-2 grid gap-2">
+        {rows?.map((row) => {
+          const refund = refunds.find((item) => item.id === row.refundId);
+          const who = row.requestedBy === props.ownerId ? 'Customer' : 'Staff';
+          return (
+            <article key={row.id} className="rounded-2xl border border-line p-3">
+              <p>{row.reason} · {row.status.replaceAll('_', ' ')}</p>
+              <p className="text-muted">{who} · {new Date(row.createdAt).toLocaleString()}</p>
+              {row.note && <p>Note: {row.note}</p>}
+              <p>
+                Window {row.cutoffHours}h · {row.mode === 'APPROVAL' ? 'Approval' : 'Automatic'} · Fee {row.feePercent}% ({money(row.feeCents, row.currency)})
+              </p>
+              <p>
+                Refund {money(row.refundCents, row.currency)}
+                {refund ? ` · ${refund.status.replaceAll('_', ' ')}` : row.refundCents > 0 ? ' · not recorded yet' : ' · no refund'}
+              </p>
+              {row.decisionNote && <p>Decision: {row.decisionNote}</p>}
+              {row.decidedAt && <p className="text-muted">{row.decidedBy === props.ownerId ? 'Customer' : 'Staff'} · {new Date(row.decidedAt).toLocaleString()}</p>}
+              <p>{row.message}</p>
+            </article>
+          );
+        })}
+      </div>
+      {props.canDecide && open && ['CONFIRMED', 'PENDING_PAYMENT', 'PAYMENT_FAILED'].includes(props.bookingStatus) && (
+        <div className="mt-3 grid gap-2">
+          <label className={fieldClass}>
+            Decision note
+            <textarea className={inputClass} rows={2} maxLength={500} value={note} onChange={(event) => setNote(event.target.value)} />
+          </label>
+          <label className={fieldClass}>
+            Refund override (rupees)
+            <input className={inputClass} inputMode="decimal" value={refundRupees} placeholder="Leave blank to keep the requested amount" onChange={(event) => setRefundRupees(event.target.value)} />
+          </label>
+          <div className="flex gap-3">
+            <button type="button" className={textButtonClass} disabled={busy} onClick={() => void decide('APPROVE')}>Approve</button>
+            <button type="button" className={textButtonClass} disabled={busy} onClick={() => void decide('REJECT')}>Reject</button>
+          </div>
+        </div>
+      )}
+    </section>
   );
 }
 

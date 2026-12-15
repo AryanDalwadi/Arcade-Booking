@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import type { ApiSuccess } from '@arcade/contracts';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { FilterBar, FilterSelect, FilterTextInput } from '../components/FilterBar';
 import { Modal } from '../components/Modal';
@@ -28,6 +29,7 @@ import { openRazorpayCheckout } from '../features/razorpayCheckout';
 import { fetchMachines } from '../features/catalogSlice';
 import { fetchUsers } from '../features/identitySlice';
 import { useMenuAccess } from '../features/menuAccess';
+import { api } from '../api';
 import { useAppDispatch, useAppSelector } from '../store';
 
 type DialogMode = 'closed' | 'create' | 'edit';
@@ -73,6 +75,21 @@ export function BookingsPage({ portal }: { portal: 'customer' | 'admin' }) {
   const [acceptHigherPrice, setAcceptHigherPrice] = useState(false);
   const [selected, setSelected] = useState<BookingListItem | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<BookingListItem | null>(null);
+  const [cancelTarget, setCancelTarget] = useState<BookingListItem | null>(null);
+  const [cancelReason, setCancelReason] = useState('CHANGE_OF_PLANS');
+  const [cancelNote, setCancelNote] = useState('');
+  const [cancelRefund, setCancelRefund] = useState('');
+  const [cancelError, setCancelError] = useState('');
+  const [cancelBusy, setCancelBusy] = useState(false);
+  const [cancelCutoff, setCancelCutoff] = useState(24);
+  const [decidingId, setDecidingId] = useState('');
+  const [decisionBooking, setDecisionBooking] = useState<BookingListItem | null>(null);
+  const [decisionKind, setDecisionKind] = useState<'APPROVE' | 'REJECT' | null>(null);
+  const [decisionRequest, setDecisionRequest] = useState<OpenCancellation | null>(null);
+  const [decisionNote, setDecisionNote] = useState('');
+  const [decisionRefund, setDecisionRefund] = useState('');
+  const [decisionBusy, setDecisionBusy] = useState(false);
+  const [decisionError, setDecisionError] = useState('');
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [customerId, setCustomerId] = useState('');
   const [machineId, setMachineId] = useState('');
@@ -103,6 +120,15 @@ export function BookingsPage({ portal }: { portal: 'customer' | 'admin' }) {
   useEffect(() => {
     void dispatch(fetchBookings(bookingScope));
   }, [bookingScope, dispatch]);
+
+  useEffect(() => {
+    if (portal !== 'customer') return;
+    api<ApiSuccess<{ cancellationCutoffHours?: number }>>('/api/catalog/booking-rules')
+      .then((body) => {
+        if (typeof body.data.cancellationCutoffHours === 'number') setCancelCutoff(body.data.cancellationCutoffHours);
+      })
+      .catch(() => undefined);
+  }, [portal]);
 
   const syncedBookingIds = useRef(new Set<string>());
   const pageAlive = useRef(true);
@@ -245,6 +271,108 @@ export function BookingsPage({ portal }: { portal: 'customer' | 'admin' }) {
     }
   }
 
+  function clearDecision() {
+    setDecisionBooking(null);
+    setDecisionKind(null);
+    setDecisionRequest(null);
+    setDecisionError('');
+  }
+
+  function closeDecision() {
+    if (decisionBusy) return;
+    clearDecision();
+  }
+
+  async function openDecision(booking: BookingListItem, decision: 'APPROVE' | 'REJECT') {
+    setDecisionBooking(booking);
+    setDecisionKind(decision);
+    setDecisionRequest(null);
+    setDecisionNote('');
+    setDecisionRefund('');
+    setDecisionError('');
+    setDecidingId(booking.id);
+    try {
+      const history = await api<ApiSuccess<OpenCancellation[]>>(`/api/booking/bookings/${booking.id}/cancellations`);
+      const open = history.data.find((row) => row.status === 'REQUESTED');
+      if (!open) {
+        setDecisionError('That cancellation request was not found');
+        return;
+      }
+      setDecisionRequest(open);
+      if (decision === 'APPROVE') setDecisionRefund(rupeeField(open.refundCents));
+    } catch (error) {
+      setDecisionError(error instanceof Error ? error.message : 'The cancellation request could not be loaded');
+    } finally {
+      setDecidingId('');
+    }
+  }
+
+  async function confirmDecision() {
+    if (!decisionBooking?.cancellationId || !decisionKind || !decisionRequest) return;
+    const body: { decision: 'APPROVE' | 'REJECT'; note?: string; refundCents?: number } = { decision: decisionKind };
+    if (decisionNote.trim()) body.note = decisionNote.trim();
+    if (decisionKind === 'APPROVE') {
+      const rupees = Number(decisionRefund);
+      if (!Number.isFinite(rupees) || rupees < 0) {
+        setDecisionError('Enter the refund amount in rupees.');
+        return;
+      }
+      body.refundCents = Math.round(rupees * 100);
+    }
+    setDecisionBusy(true);
+    setDecisionError('');
+    try {
+      const result = await api<ApiSuccess<{ message: string }>>(
+        `/api/booking/bookings/${decisionBooking.id}/cancellations/${decisionBooking.cancellationId}/decide`,
+        { method: 'POST', body: JSON.stringify(body) },
+      );
+      setSuccessMessage(result.data.message);
+      setDecisionBusy(false);
+      clearDecision();
+      await dispatch(fetchBookings(bookingScope));
+    } catch (error) {
+      setDecisionError(error instanceof Error ? error.message : 'The cancellation could not be updated');
+      setDecisionBusy(false);
+    }
+  }
+
+  function openCancel(booking: BookingListItem) {
+    setCancelTarget(booking);
+    setCancelReason('CHANGE_OF_PLANS');
+    setCancelNote('');
+    setCancelRefund('');
+    setCancelError('');
+  }
+
+  async function confirmCancel() {
+    if (!cancelTarget) return;
+    const body: { reasonCode: string; note?: string; refundCents?: number } = { reasonCode: cancelReason };
+    if (cancelNote.trim()) body.note = cancelNote.trim();
+    if (portal === 'admin' && cancelTarget.status === 'CONFIRMED' && cancelRefund.trim()) {
+      const rupees = Number(cancelRefund);
+      if (!Number.isFinite(rupees) || rupees < 0) {
+        setCancelError('Enter a refund amount in rupees.');
+        return;
+      }
+      body.refundCents = Math.round(rupees * 100);
+    }
+    setCancelBusy(true);
+    setCancelError('');
+    try {
+      const result = await api<ApiSuccess<{ message: string }>>(`/api/booking/bookings/${cancelTarget.id}/cancel`, {
+        method: 'POST',
+        body: JSON.stringify(body),
+      });
+      setSuccessMessage(result.data.message);
+      setCancelTarget(null);
+      await dispatch(fetchBookings(bookingScope));
+    } catch (error) {
+      setCancelError(error instanceof Error ? error.message : 'Cancellation failed');
+    } finally {
+      setCancelBusy(false);
+    }
+  }
+
   async function confirmDelete() {
     if (!deleteTarget) return;
     const confirmed = deleteTarget.status === 'CONFIRMED';
@@ -294,6 +422,9 @@ export function BookingsPage({ portal }: { portal: 'customer' | 'admin' }) {
     return booking.paymentStatus === 'COMPLETED' || paidBookingIds.includes(booking.id);
   }
 
+  const openRequests = portal === 'admin'
+    ? bookings.filter((booking) => booking.cancellationStatus === 'REQUESTED')
+    : [];
   const cellClass = dense ? `${tdClass} !py-2` : tdClass;
   const loading = listStatus === 'loading' || listStatus === 'idle';
   const columnCount = (portal === 'admin' ? 1 : 0) + 7;
@@ -338,6 +469,7 @@ export function BookingsPage({ portal }: { portal: 'customer' | 'admin' }) {
         </ResourceMessage>
       )}
       {payError && <div className={`${errorClass} mb-4`} role="alert">{payError}</div>}
+      {cancelError && cancelTarget === null && <div className={`${errorClass} mb-4`} role="alert">{cancelError}</div>}
 
       {listStatus === 'failed' && (
         <ResourceMessage kind="error">
@@ -351,6 +483,29 @@ export function BookingsPage({ portal }: { portal: 'customer' | 'admin' }) {
       )}
 
       {loading && <ResourceMessage kind="loading">Loading bookings…</ResourceMessage>}
+
+      {portal === 'admin' && openRequests.length > 0 && (
+        <section className="mb-5 grid gap-3">
+          <h2 className="m-0 text-lg font-semibold">Cancellation requests</h2>
+          {openRequests.map((booking) => (
+            <article key={booking.id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line p-4">
+              <div>
+                <p className="m-0 font-semibold">{userLabel(booking.userId, users)} · {bookingLabel(booking, machines)}</p>
+                <p className="m-0 mt-1 text-sm text-muted">
+                  {new Date(booking.startAt).toLocaleString()} · {booking.cancellationReason ?? 'Cancellation requested'}
+                  {booking.cancellationRefundCents != null ? ` · Refund ${formatMoney(booking.cancellationRefundCents, booking.cancellationCurrency || booking.currency)}` : ''}
+                </p>
+              </div>
+              {canDelete && (
+                <div className="flex gap-3">
+                  <button type="button" className={textButtonClass} disabled={decidingId === booking.id} onClick={() => void openDecision(booking, 'APPROVE')}>Approve</button>
+                  <button type="button" className={textButtonClass} disabled={decidingId === booking.id} onClick={() => void openDecision(booking, 'REJECT')}>Reject</button>
+                </div>
+              )}
+            </article>
+          ))}
+        </section>
+      )}
 
       {listStatus === 'succeeded' && (
         <section className={tableWrapClass}>
@@ -382,6 +537,15 @@ export function BookingsPage({ portal }: { portal: 'customer' | 'admin' }) {
                     <td className={cellClass}>
                       <div className="flex flex-wrap gap-x-3 gap-y-1">
                         <button type="button" className={textButtonClass} onClick={() => setDetail(booking)}>Details</button>
+                        {portal === 'admin' && booking.cancellationStatus === 'REQUESTED' && canDelete && (
+                          <>
+                            <button type="button" className={textButtonClass} disabled={decidingId === booking.id} onClick={() => void openDecision(booking, 'APPROVE')}>Approve</button>
+                            <button type="button" className={textButtonClass} disabled={decidingId === booking.id} onClick={() => void openDecision(booking, 'REJECT')}>Reject</button>
+                          </>
+                        )}
+                        {canPolicyCancel(booking, portal === 'admin', cancelCutoff) && canDelete && (
+                          <button type="button" className={textButtonClass} onClick={() => openCancel(booking)}>Cancel</button>
+                        )}
                         {editable && <button type="button" className={textButtonClass} onClick={() => openEdit(booking)}>Edit</button>}
                         {removable && <button type="button" className={textButtonClass} onClick={() => setDeleteTarget(booking)}>Delete</button>}
                       </div>
@@ -402,6 +566,8 @@ export function BookingsPage({ portal }: { portal: 'customer' | 'admin' }) {
                     <td className={cellClass}>
                       <div className="flex items-center gap-3">
                         <b className={statusPillClass}>{booking.status.replaceAll('_', ' ')}</b>
+                        {booking.cancellationStatus === 'REQUESTED' && <span className="text-sm text-mint">Cancellation requested</span>}
+                        {booking.cancellationStatus === 'REJECTED' && <span className="text-sm text-muted">Cancellation rejected</span>}
                         {booking.status === 'PENDING_PAYMENT' && captured && (
                           <span className="text-sm text-mint">Payment received</span>
                         )}
@@ -442,7 +608,13 @@ export function BookingsPage({ portal }: { portal: 'customer' | 'admin' }) {
         onClose={() => setDetail(null)}
         footer={<button type="button" className={secondaryButtonClass()} onClick={() => setDetail(null)}>Close</button>}
       >
-        {detail && <AdminBookingDetail booking={detail} />}
+        {detail && (
+          <AdminBookingDetail
+            booking={detail}
+            canDecide={canDelete}
+            onChanged={() => { void dispatch(fetchBookings(bookingScope)); }}
+          />
+        )}
       </Modal>
 
       <Modal
@@ -511,8 +683,123 @@ export function BookingsPage({ portal }: { portal: 'customer' | 'admin' }) {
         onCancel={() => setDeleteTarget(null)}
         onConfirm={() => void confirmDelete()}
       />
+      <Modal
+        open={cancelTarget !== null}
+        title="Cancel booking?"
+        subtitle={cancelTarget ? bookingLabel(cancelTarget, machines) : undefined}
+        onClose={() => { if (!cancelBusy) setCancelTarget(null); }}
+        footer={(
+          <>
+            <button type="button" className={secondaryButtonClass()} disabled={cancelBusy} onClick={() => setCancelTarget(null)}>Close</button>
+            <button type="button" className={primaryButtonClass()} disabled={cancelBusy} onClick={() => void confirmCancel()}>
+              {cancelBusy ? 'Cancelling…' : 'Confirm cancel'}
+            </button>
+          </>
+        )}
+      >
+        <div className="grid gap-3">
+          <label className={fieldClass}>
+            Reason
+            <select className={inputClass} value={cancelReason} onChange={(event) => setCancelReason(event.target.value)}>
+              <option value="CHANGE_OF_PLANS">Change of plans</option>
+              <option value="BOOKED_BY_MISTAKE">Booked by mistake</option>
+              <option value="FOUND_ANOTHER_TIME">Found another time</option>
+              <option value="OTHER">Other</option>
+            </select>
+          </label>
+          <label className={fieldClass}>
+            Note
+            <textarea className={inputClass} rows={3} maxLength={500} value={cancelNote} onChange={(event) => setCancelNote(event.target.value)} />
+          </label>
+          {portal === 'admin' && cancelTarget?.status === 'CONFIRMED' && (
+            <label className={fieldClass}>
+              Refund amount (rupees)
+              <input className={inputClass} inputMode="decimal" value={cancelRefund} placeholder="Leave blank to use the policy" onChange={(event) => setCancelRefund(event.target.value)} />
+            </label>
+          )}
+          <p className={noteClass}>Inside the window the visit is cancelled and any refund stays pending. After the window, a blank refund records nothing owed. Razorpay is not called.</p>
+          {cancelError && <div className={errorClass} role="alert">{cancelError}</div>}
+        </div>
+      </Modal>
+      <Modal
+        open={decisionBooking !== null}
+        title={decisionKind === 'REJECT' ? 'Reject cancellation?' : 'Approve cancellation?'}
+        subtitle={decisionBooking ? `${userLabel(decisionBooking.userId, users)} · ${bookingLabel(decisionBooking, machines)}` : undefined}
+        onClose={closeDecision}
+        footer={(
+          <>
+            <button type="button" className={secondaryButtonClass()} disabled={decisionBusy} onClick={closeDecision}>Close</button>
+            <button type="button" className={primaryButtonClass()} disabled={decisionBusy || !decisionRequest} onClick={() => void confirmDecision()}>
+              {decisionBusy ? 'Saving…' : decisionKind === 'REJECT' ? 'Confirm rejection' : 'Confirm approval'}
+            </button>
+          </>
+        )}
+      >
+        {decisionBooking && (
+          <div className="grid gap-3">
+            <p className="m-0 text-sm">
+              {new Date(decisionBooking.startAt).toLocaleString()} · {decisionBooking.durationMinutes} min · {formatMoney(decisionBooking.amountCents, decisionBooking.currency)}
+            </p>
+            {decisionRequest && (
+              <div className="grid gap-1 text-sm">
+                <p className="m-0">Reason: {decisionRequest.reason}</p>
+                {decisionRequest.note && <p className="m-0">Customer note: {decisionRequest.note}</p>}
+                <p className="m-0">
+                  Window {decisionRequest.cutoffHours}h · {decisionRequest.mode === 'APPROVAL' ? 'Staff approval' : 'Automatic'} · Fee {decisionRequest.feePercent}% ({formatMoney(decisionRequest.feeCents, decisionRequest.currency)})
+                </p>
+                <p className="m-0">Policy refund: {formatMoney(decisionRequest.refundCents, decisionRequest.currency)}. This stays pending. Razorpay is not called.</p>
+              </div>
+            )}
+            <label className={fieldClass}>
+              Decision note
+              <textarea className={inputClass} rows={3} maxLength={500} value={decisionNote} onChange={(event) => setDecisionNote(event.target.value)} placeholder="Optional note for this decision" />
+            </label>
+            {decisionKind === 'APPROVE' && (
+              <label className={fieldClass}>
+                Refund amount (rupees)
+                <input className={inputClass} inputMode="decimal" value={decisionRefund} onChange={(event) => setDecisionRefund(event.target.value)} />
+              </label>
+            )}
+            {decisionKind === 'REJECT' && <p className={noteClass}>Rejecting keeps the visit booked and does not create a refund.</p>}
+            {decisionError && <div className={errorClass} role="alert">{decisionError}</div>}
+          </div>
+        )}
+      </Modal>
     </>
   );
+}
+
+type OpenCancellation = {
+  id: string;
+  status: string;
+  reason: string;
+  note: string | null;
+  cutoffHours: number;
+  mode: string;
+  feePercent: number;
+  feeCents: number;
+  refundCents: number;
+  currency: string;
+};
+
+function rupeeField(cents: number) {
+  const rupees = cents / 100;
+  return Number.isInteger(rupees) ? String(rupees) : rupees.toFixed(2);
+}
+
+function slotHasPassed(startAt: string) {
+  const start = Date.parse(startAt);
+  return Number.isFinite(start) && start <= Date.now();
+}
+
+function canPolicyCancel(booking: BookingListItem, staff: boolean, cutoffHours: number) {
+  if (!['PENDING_PAYMENT', 'PAYMENT_FAILED', 'CONFIRMED'].includes(booking.status)) return false;
+  if (slotHasPassed(booking.startAt)) return false;
+  if (booking.cancellationStatus === 'REQUESTED') return false;
+  if (booking.cancellationStatus === 'REJECTED' && !staff) return false;
+  if (booking.status !== 'CONFIRMED' || staff) return true;
+  const start = Date.parse(booking.startAt);
+  return Number.isFinite(start) && start - Date.now() >= cutoffHours * 3_600_000;
 }
 
 function bookingLabel(booking: BookingListItem, machines: { id: string; name: string }[]): string {

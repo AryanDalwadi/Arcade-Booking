@@ -285,7 +285,32 @@ function qualifying(book: LoyaltyBook, userId: string, since: string) {
   return { spendCents: Math.max(0, spend), bookings };
 }
 
-function refreshTier(book: LoyaltyBook, userId: string, now: Date, reason: string) {
+type RewardMail = {
+  customerEmail?: string;
+  startAt?: string;
+  durationMinutes?: number;
+  packageCode?: string | null;
+  guestCount?: number | null;
+  amountCents?: number;
+  currency?: string;
+  points?: number;
+};
+
+function mailFields(account: Account, notice?: RewardMail) {
+  const email = notice?.customerEmail || account.customerEmail || undefined;
+  return {
+    ...(email ? { customerEmail: email } : {}),
+    ...(notice?.startAt ? { startAt: notice.startAt } : {}),
+    ...(notice?.durationMinutes ? { durationMinutes: notice.durationMinutes } : {}),
+    ...(notice?.packageCode ? { packageCode: notice.packageCode } : {}),
+    ...(notice?.guestCount != null ? { guestCount: notice.guestCount } : {}),
+    ...(notice?.amountCents != null ? { amountCents: notice.amountCents } : {}),
+    ...(notice?.currency ? { currency: notice.currency } : {}),
+    ...(notice?.points ? { points: notice.points } : {}),
+  };
+}
+
+function refreshTier(book: LoyaltyBook, userId: string, now: Date, reason: string, notice?: RewardMail) {
   const account = book.account(userId);
   const since = windowStart(book.program.tierWindow, book.program.tierWindowDays, now);
   const stats = qualifying(book, userId, since);
@@ -304,7 +329,7 @@ function refreshTier(book: LoyaltyBook, userId: string, now: Date, reason: strin
       occurredAt: now.toISOString(),
       correlationId: randomUUID(),
       producer: 'loyalty',
-      payload: { userId, fromTier: from, toTier: change.tier.code, ...(account.customerEmail ? { customerEmail: account.customerEmail } : {}) },
+      payload: { userId, fromTier: from, toTier: change.tier.code, ...mailFields(account, notice) },
     });
   }
   return account.tierId ? book.tiers.find((tier) => tier.id === account.tierId) ?? null : null;
@@ -324,6 +349,10 @@ export function award(
     loyaltyDiscountCents?: number;
     offerDiscountCents?: number;
     customerEmail?: string;
+    startAt?: string;
+    durationMinutes?: number;
+    guestCount?: number | null;
+    currency?: string;
   },
   now = new Date(),
 ) {
@@ -332,9 +361,18 @@ export function award(
   if (existing) return existing;
   if (!book.program.active) return null;
   if (input.customerEmail) book.account(input.userId).customerEmail = input.customerEmail;
+  const notice: RewardMail = {
+    ...(input.customerEmail ? { customerEmail: input.customerEmail } : {}),
+    ...(input.startAt ? { startAt: input.startAt } : {}),
+    ...(input.durationMinutes ? { durationMinutes: input.durationMinutes } : {}),
+    ...(input.packageCode ? { packageCode: input.packageCode } : {}),
+    ...(input.guestCount != null ? { guestCount: input.guestCount } : {}),
+    amountCents: input.amountCents,
+    ...(input.currency ? { currency: input.currency } : {}),
+  };
   const rule = pickRule(book, input);
   if (!rule) return null;
-  const tier = refreshTier(book, input.userId, now, 'Before earn');
+  const tier = refreshTier(book, input.userId, now, 'Before earn', notice);
   const offerDiscount = Math.max(0, input.offerDiscountCents ?? 0);
   const eligible = eligibleSpend({
     packageCents: input.packageCents,
@@ -379,10 +417,10 @@ export function award(
       occurredAt: now.toISOString(),
       correlationId: input.bookingId,
       producer: 'loyalty',
-      payload: { userId: input.userId, bookingId: input.bookingId, points, ...(input.customerEmail ? { customerEmail: input.customerEmail } : {}) },
+      payload: { userId: input.userId, bookingId: input.bookingId, points, ...mailFields(account, { ...notice, points }) },
     });
   }
-  refreshTier(book, input.userId, now, 'Earn');
+  refreshTier(book, input.userId, now, 'Earn', { ...notice, points });
   return entry;
 }
 
@@ -484,11 +522,27 @@ export function adjustEarn(
     venueId?: string | null;
     packageCode?: string | null;
     bookingKind?: 'PARTY' | 'MACHINE';
+    customerEmail?: string;
+    startAt?: string;
+    durationMinutes?: number;
+    guestCount?: number | null;
+    amountCents?: number;
+    currency?: string;
   },
   now = new Date(),
 ) {
+  if (input.customerEmail) book.account(input.userId).customerEmail = input.customerEmail;
+  const notice: RewardMail = {
+    ...(input.customerEmail ? { customerEmail: input.customerEmail } : {}),
+    ...(input.startAt ? { startAt: input.startAt } : {}),
+    ...(input.durationMinutes ? { durationMinutes: input.durationMinutes } : {}),
+    ...(input.packageCode ? { packageCode: input.packageCode } : {}),
+    ...(input.guestCount != null ? { guestCount: input.guestCount } : {}),
+    ...(input.amountCents != null ? { amountCents: input.amountCents } : {}),
+    ...(input.currency ? { currency: input.currency } : {}),
+  };
   const rule = pickRule(book, input);
-  const tier = refreshTier(book, input.userId, now, 'Before reschedule earn');
+  const tier = refreshTier(book, input.userId, now, 'Before reschedule earn', notice);
   const eligible = rule ? eligibleSpend({
     packageCents: input.packageCents,
     addonCents: input.addonCents,
@@ -529,6 +583,16 @@ export function adjustEarn(
     };
     book.entries.push(entry);
     book.lots.push({ id: randomUUID(), entryId: entry.id, userId: input.userId, pointsRemaining: delta, expiresAt: entry.expiresAt ?? now.toISOString() });
+    book.events.push({
+      eventId: randomUUID(),
+      eventType: 'arcade.loyalty.earned.v1',
+      version: 1,
+      occurredAt: now.toISOString(),
+      correlationId: input.bookingId,
+      producer: 'loyalty',
+      payload: { userId: input.userId, bookingId: input.bookingId, points: delta, ...mailFields(account, { ...notice, points: delta }) },
+    });
+    refreshTier(book, input.userId, now, 'Reschedule earn', { ...notice, points: delta });
     return entry;
   }
   const removed = -delta;
@@ -552,7 +616,7 @@ export function adjustEarn(
     createdAt: now.toISOString(),
   };
   book.entries.push(entry);
-  refreshTier(book, input.userId, now, 'Reschedule');
+  refreshTier(book, input.userId, now, 'Reschedule', notice);
   return entry;
 }
 

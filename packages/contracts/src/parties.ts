@@ -422,6 +422,9 @@ export const bookingRulesSchema = z.object({
   slotMinutes: z.number().int().min(15).max(240),
   refundPolicy: z.string().trim().max(4000),
   rescheduleCutoffHours: z.number().int().min(0).max(720).default(24),
+  cancellationCutoffHours: z.number().int().min(0).max(720).default(24),
+  cancellationMode: z.enum(['AUTO', 'APPROVAL']).default('AUTO'),
+  cancellationFeePercent: z.number().int().min(0).max(100).default(0),
 });
 
 export type PackageCode = z.infer<typeof packageCodeSchema>;
