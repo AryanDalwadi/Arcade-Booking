@@ -67,7 +67,41 @@ function publicPayment(row: PaymentRow) {
   };
 }
 
-async function writePaymentEvent(client: PoolClient, row: PaymentRow, status: 'COMPLETED' | 'FAILED') {
+type MailVisit = {
+  startAt?: string;
+  durationMinutes?: number;
+  packageCode?: string;
+  guestCount?: number;
+};
+
+async function loadMailVisit(options: PaymentRouteOptions, bookingId: string): Promise<MailVisit | undefined> {
+  if (!options.bookingServiceUrl) return undefined;
+  try {
+    const response = await fetch(`${options.bookingServiceUrl.replace(/\/$/, '')}/v1/bookings/${bookingId}`, {
+      headers: { 'x-auth-subject': bookingId, 'x-auth-roles': 'ADMIN' },
+      signal: AbortSignal.timeout(3_000),
+    });
+    if (!response.ok) return undefined;
+    const body = await response.json() as { data?: Record<string, unknown> };
+    const row = body.data;
+    if (!row) return undefined;
+    const start = row.startAt ?? row.start_at;
+    const startAt = start ? new Date(String(start)).toISOString() : '';
+    const duration = Number(row.durationMinutes ?? row.duration_minutes);
+    const pack = row.packageCode ?? row.package_code;
+    const guests = row.guestCount ?? row.guest_count;
+    return {
+      ...(startAt && !Number.isNaN(Date.parse(startAt)) ? { startAt } : {}),
+      ...(Number.isInteger(duration) && duration > 0 && duration <= 480 ? { durationMinutes: duration } : {}),
+      ...(typeof pack === 'string' && pack ? { packageCode: pack } : {}),
+      ...(guests != null && Number.isInteger(Number(guests)) ? { guestCount: Number(guests) } : {}),
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+async function writePaymentEvent(client: PoolClient, row: PaymentRow, status: 'COMPLETED' | 'FAILED', visit?: MailVisit) {
   const eventData = {
     eventId: randomUUID(),
     eventType: status === 'COMPLETED' ? eventTypes.paymentCompleted : eventTypes.paymentFailed,
@@ -81,7 +115,12 @@ async function writePaymentEvent(client: PoolClient, row: PaymentRow, status: 'C
       amountCents: Number(row.amount_cents),
       currency: row.currency.trim(),
       status,
+      purpose: row.purpose === 'RESCHEDULE' ? 'RESCHEDULE' as const : 'BOOKING' as const,
       ...(row.customer_email ? { customerEmail: row.customer_email } : {}),
+      ...(visit?.startAt ? { startAt: visit.startAt } : {}),
+      ...(visit?.durationMinutes ? { durationMinutes: visit.durationMinutes } : {}),
+      ...(visit?.packageCode ? { packageCode: visit.packageCode } : {}),
+      ...(visit?.guestCount != null ? { guestCount: visit.guestCount } : {}),
     },
   };
   const event = status === 'COMPLETED'
@@ -99,9 +138,9 @@ async function writePaymentEvent(client: PoolClient, row: PaymentRow, status: 'C
   );
 }
 
-export async function republishCompletedPayment(db: Postgres, row: PaymentRow): Promise<void> {
+export async function republishCompletedPayment(db: Postgres, row: PaymentRow, visit?: MailVisit): Promise<void> {
   await db.transaction(async (client) => {
-    await writePaymentEvent(client, row, 'COMPLETED');
+    await writePaymentEvent(client, row, 'COMPLETED', visit);
   });
 }
 
@@ -110,6 +149,7 @@ export async function finalizePayment(
   paymentId: string,
   status: 'COMPLETED' | 'FAILED',
   providerReference: string,
+  visit?: MailVisit,
 ) {
   return db.transaction(async (client) => {
     const locked = await client.query<PaymentRow>('SELECT * FROM payments WHERE id=$1 FOR UPDATE', [paymentId]);
@@ -121,7 +161,7 @@ export async function finalizePayment(
       [paymentId, status, providerReference],
     );
     const next = updated.rows[0]!;
-    await writePaymentEvent(client, next, status);
+    await writePaymentEvent(client, next, status, visit);
     return next;
   });
 }
@@ -135,7 +175,8 @@ export async function expirePendingPayments(db: Postgres, holdSeconds: number, o
     [holdSeconds],
   );
   for (const row of stale.rows) {
-    const finalized = await finalizePayment(db, row.id, 'FAILED', `hold_timeout:${row.booking_id}`);
+    const visit = options ? await loadMailVisit(options, row.booking_id) : undefined;
+    const finalized = await finalizePayment(db, row.id, 'FAILED', `hold_timeout:${row.booking_id}`, visit);
     if (options && finalized?.purpose === 'RESCHEDULE' && finalized.reschedule_start_at) {
       await settleBooking(db, options, finalized, 'FAILED').catch(() => undefined);
     }
@@ -233,7 +274,8 @@ async function completeIfCaptured(
   const captured = await options.gateway.findCapturedPayment(payment.razorpay_order_id);
   if (!captured?.paymentId) return null;
   if (captured.amountCents !== undefined && captured.amountCents !== Number(payment.amount_cents)) return null;
-  const finalized = await finalizePayment(db, payment.id, 'COMPLETED', captured.paymentId);
+  const visit = await loadMailVisit(options, payment.booking_id);
+  const finalized = await finalizePayment(db, payment.id, 'COMPLETED', captured.paymentId, visit);
   if (finalized?.status !== 'COMPLETED') return null;
   await settleBooking(db, options, finalized, 'COMPLETED');
   return finalized;
@@ -290,6 +332,22 @@ class SlotLostError extends Error {
   }
 }
 
+function checkoutEmail(auth: AuthContext, booking?: { userId?: string; customerEmail?: string }): string | undefined {
+  if (booking?.customerEmail) return booking.customerEmail;
+  const staff = auth.roles.has('ADMIN') || auth.roles.has('STAFF');
+  if (staff && booking?.userId && booking.userId !== auth.subject) return undefined;
+  return auth.email;
+}
+
+async function rememberCustomerEmail(db: Postgres, payment: PaymentRow, email?: string): Promise<PaymentRow> {
+  if (!email || payment.customer_email) return payment;
+  await db.query(
+    `UPDATE payments SET customer_email=$2 WHERE id=$1 AND customer_email IS NULL`,
+    [payment.id, email],
+  );
+  return { ...payment, customer_email: email };
+}
+
 async function loadOrCreatePayment(
   db: Postgres,
   bookingId: string,
@@ -305,7 +363,8 @@ async function loadOrCreatePayment(
   if (booking?.status === 'EXPIRED' || booking?.status === 'CANCELLED') {
     throw new SlotLostError();
   }
-  if (existing) return existing;
+  const email = checkoutEmail(auth, booking ?? undefined);
+  if (existing) return rememberCustomerEmail(db, existing, email);
   if (!booking) return undefined;
   if (booking.status !== 'PENDING_PAYMENT' && booking.status !== 'PAYMENT_FAILED') return undefined;
   const staff = auth.roles.has('ADMIN') || auth.roles.has('STAFF');
@@ -315,7 +374,7 @@ async function loadOrCreatePayment(
     userId: booking.userId,
     amountCents: booking.amountCents,
     currency: booking.currency,
-    ...(booking.customerEmail ? { customerEmail: booking.customerEmail } : {}),
+    ...(email ? { customerEmail: email } : {}),
   });
   return paymentForBooking(db, bookingId);
 }
@@ -387,11 +446,12 @@ export function paymentRoutes(db: Postgres, options: PaymentRouteOptions): Route
     if (!row) {
       return res.status(202).json({ success: true, data: { ignored: true } });
     }
+    const visit = await loadMailVisit(options, row.booking_id);
     if (body.event === 'payment.captured') {
-      const finalized = await finalizePayment(db, row.id, 'COMPLETED', paymentRef);
+      const finalized = await finalizePayment(db, row.id, 'COMPLETED', paymentRef, visit);
       if (finalized?.status === 'COMPLETED') await settleBooking(db, options, finalized, 'COMPLETED');
     } else if (body.event === 'payment.failed') {
-      const finalized = await finalizePayment(db, row.id, 'FAILED', paymentRef);
+      const finalized = await finalizePayment(db, row.id, 'FAILED', paymentRef, visit);
       if (finalized?.status === 'FAILED') await settleBooking(db, options, finalized, 'FAILED');
     }
     return res.status(200).json({ success: true, data: { received: true } });
@@ -430,7 +490,7 @@ export function paymentRoutes(db: Postgres, options: PaymentRouteOptions): Route
       return res.status(403).json({ success: false, message: 'You can only pay for your own booking', code: 'PAYMENT_FORBIDDEN' });
     }
     if (payment.status === 'COMPLETED') {
-      await republishCompletedPayment(db, payment);
+      await republishCompletedPayment(db, payment, await loadMailVisit(options, payment.booking_id));
       await settleBooking(db, options, payment, 'COMPLETED');
       return res.json({
         success: true,
@@ -518,6 +578,7 @@ export function paymentRoutes(db: Postgres, options: PaymentRouteOptions): Route
       payment.id,
       outcome.succeeded ? 'COMPLETED' : 'FAILED',
       outcome.reference,
+      await loadMailVisit(options, payment.booking_id),
     );
     if (!finalized) {
       return res.status(404).json({ success: false, message: 'Payment not found', code: 'PAYMENT_NOT_FOUND' });
@@ -549,6 +610,7 @@ export function paymentRoutes(db: Postgres, options: PaymentRouteOptions): Route
     if (!signaturesMatch(`${input.orderId}|${input.paymentId}`, input.signature, secret)) {
       return res.status(401).json({ success: false, message: 'Invalid checkout signature', code: 'INVALID_CHECKOUT_SIGNATURE' });
     }
+    await rememberCustomerEmail(db, payment, checkoutEmail(auth, { userId: payment.user_id ?? undefined }));
     if (options.gateway.findCapturedPayment) {
       const captured = await options.gateway.findCapturedPayment(input.orderId);
       if (!captured || captured.paymentId !== input.paymentId) {
@@ -562,7 +624,7 @@ export function paymentRoutes(db: Postgres, options: PaymentRouteOptions): Route
       `UPDATE payments SET razorpay_payment_id=$2, amount_verified_at=now() WHERE id=$1 AND razorpay_payment_id IS NULL`,
       [payment.id, input.paymentId],
     );
-    const finalized = await finalizePayment(db, payment.id, 'COMPLETED', input.paymentId);
+    const finalized = await finalizePayment(db, payment.id, 'COMPLETED', input.paymentId, await loadMailVisit(options, payment.booking_id));
     if (!finalized || finalized.status !== 'COMPLETED') {
       return res.status(404).json({ success: false, message: 'Payment not found', code: 'PAYMENT_NOT_FOUND' });
     }
@@ -632,16 +694,18 @@ export function paymentRoutes(db: Postgres, options: PaymentRouteOptions): Route
       amountCents: z.number().int().positive(),
       currency: z.string().length(3),
       startAt: z.iso.datetime(),
+      customerEmail: z.email().optional(),
     }).parse(req.body);
     const pending = (await db.query<PaymentRow>(
       `SELECT * FROM payments WHERE booking_id=$1 AND purpose='RESCHEDULE' AND status='PENDING' AND reschedule_start_at=$2 AND amount_cents=$3 ORDER BY created_at DESC LIMIT 1`,
       [input.bookingId, input.startAt, input.amountCents],
     )).rows[0];
-    const payment = pending ?? (await db.query<PaymentRow>(
-      `INSERT INTO payments(booking_id,user_id,amount_cents,currency,idempotency_key,status,provider,provider_reference,purpose,reschedule_start_at)
-       VALUES($1,$2,$3,$4,$5,'PENDING','SIMULATED','pending','RESCHEDULE',$6) RETURNING *`,
-      [input.bookingId, input.userId, input.amountCents, input.currency, `reschedule:${input.bookingId}:${randomUUID()}`, input.startAt],
+    const created = pending ?? (await db.query<PaymentRow>(
+      `INSERT INTO payments(booking_id,user_id,customer_email,amount_cents,currency,idempotency_key,status,provider,provider_reference,purpose,reschedule_start_at)
+       VALUES($1,$2,$3,$4,$5,$6,'PENDING','SIMULATED','pending','RESCHEDULE',$7) RETURNING *`,
+      [input.bookingId, input.userId, input.customerEmail ?? null, input.amountCents, input.currency, `reschedule:${input.bookingId}:${randomUUID()}`, input.startAt],
     )).rows[0];
+    const payment = created ? await rememberCustomerEmail(db, created, input.customerEmail) : undefined;
     if (!payment) return res.status(500).json({ success: false, message: 'The extra payment could not be created', code: 'PAYMENT_UNAVAILABLE' });
     if (payment.razorpay_order_id) {
       return res.json({ success: true, data: checkoutPayload(payment, options, { orderId: payment.razorpay_order_id, provider: payment.provider }) });
@@ -676,7 +740,7 @@ export function paymentRoutes(db: Postgres, options: PaymentRouteOptions): Route
       return res.status(403).json({ success: false, message: 'You can only pay for your own booking', code: 'PAYMENT_FORBIDDEN' });
     }
     const outcome = new SimulatedPaymentProvider().charge('SUCCEED');
-    const finalized = await finalizePayment(db, payment.id, 'COMPLETED', outcome.reference);
+    const finalized = await finalizePayment(db, payment.id, 'COMPLETED', outcome.reference, await loadMailVisit(options, payment.booking_id));
     if (!finalized) return res.status(404).json({ success: false, message: 'Payment not found', code: 'PAYMENT_NOT_FOUND' });
     await settleBooking(db, options, finalized, 'COMPLETED');
     return res.json({ success: true, data: publicPayment(finalized) });
@@ -690,14 +754,16 @@ export function paymentRoutes(db: Postgres, options: PaymentRouteOptions): Route
     }
     const payment = await paymentForBooking(db, bookingId);
     if (!payment) return res.status(404).json({ success: false, message: 'Payment not found', code: 'PAYMENT_NOT_FOUND' });
-    const created = await recordRefund(db, payment, amountCents, reason);
+    const suppliedPaid = Number(req.body?.cashPaidCents);
+    const cashPaidCents = Number.isInteger(suppliedPaid) && suppliedPaid >= amountCents ? suppliedPaid : undefined;
+    const created = await recordRefund(db, payment, amountCents, reason, cashPaidCents);
     return res.status(201).json({ success: true, data: created });
   });
   return router;
 }
 
-async function recordRefund(db: Postgres, payment: PaymentRow, amountCents: number, reason: string) {
-  if (reason.startsWith('RESCHEDULE')) {
+async function recordRefund(db: Postgres, payment: PaymentRow, amountCents: number, reason: string, cashPaidCents?: number) {
+  if (reason.startsWith('RESCHEDULE') || reason.startsWith('CANCELLATION')) {
     const existing = await db.query(
       `SELECT * FROM refunds WHERE booking_id=$1 AND reason=$2 LIMIT 1`,
       [payment.booking_id, reason],
@@ -723,7 +789,7 @@ async function recordRefund(db: Postgres, payment: PaymentRow, amountCents: numb
         paymentId: payment.id,
         bookingId: payment.booking_id,
         amountCents,
-        cashPaidCents: Number(payment.amount_cents),
+        cashPaidCents: cashPaidCents && cashPaidCents >= amountCents ? cashPaidCents : Number(payment.amount_cents),
         currency: String(payment.currency).trim(),
         reason,
       },

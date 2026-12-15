@@ -307,7 +307,10 @@ export function partyRoutes(db: Postgres): Router {
     const row = (await db.query<BookingRules>(
       `SELECT hold_minutes AS "holdMinutes", payment_grace_minutes AS "paymentGraceMinutes",
               min_guests AS "minGuests", slot_minutes AS "slotMinutes", refund_policy AS "refundPolicy",
-              reschedule_cutoff_hours AS "rescheduleCutoffHours"
+              reschedule_cutoff_hours AS "rescheduleCutoffHours",
+              cancellation_cutoff_hours AS "cancellationCutoffHours",
+              cancellation_mode AS "cancellationMode",
+              cancellation_fee_percent AS "cancellationFeePercent"
        FROM booking_rules WHERE id = true`,
     )).rows[0];
     if (!row) {
@@ -319,15 +322,25 @@ export function partyRoutes(db: Postgres): Router {
   router.put('/booking-rules', staff, async (req, res) => {
     const input = bookingRulesSchema.parse(req.body);
     const row = (await db.query<BookingRules>(
-      `INSERT INTO booking_rules(id, hold_minutes, payment_grace_minutes, min_guests, slot_minutes, refund_policy, reschedule_cutoff_hours)
-       VALUES(true,$1,$2,$3,$4,$5,$6)
+      `INSERT INTO booking_rules(
+         id, hold_minutes, payment_grace_minutes, min_guests, slot_minutes, refund_policy, reschedule_cutoff_hours,
+         cancellation_cutoff_hours, cancellation_mode, cancellation_fee_percent
+       )
+       VALUES(true,$1,$2,$3,$4,$5,$6,$7,$8,$9)
        ON CONFLICT (id) DO UPDATE
          SET hold_minutes=$1, payment_grace_minutes=$2, min_guests=$3, slot_minutes=$4, refund_policy=$5,
-             reschedule_cutoff_hours=$6, updated_at=now()
+             reschedule_cutoff_hours=$6, cancellation_cutoff_hours=$7, cancellation_mode=$8,
+             cancellation_fee_percent=$9, updated_at=now()
        RETURNING hold_minutes AS "holdMinutes", payment_grace_minutes AS "paymentGraceMinutes",
                  min_guests AS "minGuests", slot_minutes AS "slotMinutes", refund_policy AS "refundPolicy",
-                 reschedule_cutoff_hours AS "rescheduleCutoffHours"`,
-      [input.holdMinutes, input.paymentGraceMinutes, input.minGuests, input.slotMinutes, input.refundPolicy, input.rescheduleCutoffHours],
+                 reschedule_cutoff_hours AS "rescheduleCutoffHours",
+                 cancellation_cutoff_hours AS "cancellationCutoffHours",
+                 cancellation_mode AS "cancellationMode",
+                 cancellation_fee_percent AS "cancellationFeePercent"`,
+      [
+        input.holdMinutes, input.paymentGraceMinutes, input.minGuests, input.slotMinutes, input.refundPolicy,
+        input.rescheduleCutoffHours, input.cancellationCutoffHours, input.cancellationMode, input.cancellationFeePercent,
+      ],
     )).rows[0];
     return res.json({ success: true, data: row });
   });

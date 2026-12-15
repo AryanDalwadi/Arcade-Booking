@@ -95,6 +95,70 @@ describe('checkout without a Kafka payment row', () => {
       data: { bookingId, orderId: 'order_sim_test', provider: 'SIMULATED' },
     });
   });
+
+  it('stores the signed-in email when the booking has none', async () => {
+    const bookingId = '30000000-0000-4000-8000-000000000002';
+    const userId = '10000000-0000-4000-8000-000000000002';
+    let insertedEmail: string | null = null;
+    const query = vi.fn(async (sql: string, params: unknown[] = []) => {
+      if (sql.includes('INSERT INTO payments')) {
+        insertedEmail = String(params[2] ?? '');
+        return { rows: [], rowCount: 1 };
+      }
+      if (sql.includes('SELECT * FROM payments')) {
+        return {
+          rows: insertedEmail === null ? [] : [{
+            id: '20000000-0000-4000-8000-000000000002',
+            booking_id: bookingId,
+            user_id: userId,
+            customer_email: insertedEmail,
+            amount_cents: 6000,
+            currency: 'INR',
+            idempotency_key: `booking:${bookingId}`,
+            status: 'PENDING',
+            provider: 'SIMULATED',
+            provider_reference: 'pending',
+            razorpay_order_id: null,
+          }],
+          rowCount: insertedEmail === null ? 0 : 1,
+        };
+      }
+      return { rows: [], rowCount: 1 };
+    });
+    const db = { query } as unknown as Postgres;
+    const app = createHttpApp({
+      dbReady: async () => true,
+      dependencyReady: () => true,
+      routes: paymentRoutes(db, {
+        gateway: { createOrder: async () => ({ orderId: 'order_sim_test', keyId: 'rzp_test_simulated', provider: 'SIMULATED' }) },
+        publicKeyId: 'rzp_test_simulated',
+        webhookSecret: 'whsec_test',
+        lookupPayableBooking: async () => ({
+          id: bookingId,
+          userId,
+          amountCents: 6000,
+          currency: 'INR',
+          status: 'PENDING_PAYMENT',
+        }),
+      }),
+    });
+    const server = createServer(app).listen(0);
+    servers.push(server);
+    await new Promise<void>((resolve) => server.once('listening', resolve));
+    const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const response = await fetch(`${origin}/v1/orders`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-auth-subject': userId,
+        'x-auth-roles': 'CUSTOMER',
+        'x-auth-email': 'aryan.dalwadi123@gmail.com',
+      },
+      body: JSON.stringify({ bookingId }),
+    });
+    expect(response.status).toBe(201);
+    expect(insertedEmail).toBe('aryan.dalwadi123@gmail.com');
+  });
 });
 
 describe('payment authorization', () => {

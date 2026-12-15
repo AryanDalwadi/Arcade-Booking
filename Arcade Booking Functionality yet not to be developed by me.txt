@@ -1,0 +1,6 @@
+Arcade Booking Functionality Left to develop :
+
+1 - When reschedule booking slot refund initiated.
+2- suppose after booking suppose guest count increase or decrease over phone call with arcade team we can settle or do in system with manually.
+3 - Total amount certain amount so pre paid. after total payment we can do manually like after they arrive and payment or any other way.
+4 - Refund issue functionality not yet to developed. 

@@ -116,6 +116,9 @@ services:
           arcade.booking.completed.v1 \
           arcade.booking.payment-failed.v1 \
           arcade.booking.rescheduled.v1 \
+          arcade.booking.cancellation-requested.v1 \
+          arcade.booking.cancellation-accepted.v1 \
+          arcade.booking.cancellation-rejected.v1 \
           arcade.inventory.reserved.v1 \
           arcade.inventory.rejected.v1 \
           arcade.inventory.released.v1 \
@@ -328,8 +331,8 @@ services:
         <<: *service-environment,
         PORT: "4105",
         DATABASE_URL: "postgres://notification_app:${NOTIFICATION_DB_PASSWORD:-notification_local}@postgres:5432/notification",
-        SMTP_URL: "smtp://mailhog:1025",
-        MAIL_FROM: "arcade@localhost",
+        SMTP_URL: "${SMTP_URL:-smtp://mailhog:1025}",
+        MAIL_FROM: "${MAIL_FROM:-aryandalwadi@gmail.com}",
       }
 
   inventory:

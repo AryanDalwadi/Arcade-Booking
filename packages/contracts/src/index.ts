@@ -7,6 +7,9 @@ export const eventTypes = {
   bookingCompleted: 'arcade.booking.completed.v1',
   bookingPaymentFailed: 'arcade.booking.payment-failed.v1',
   bookingRescheduled: 'arcade.booking.rescheduled.v1',
+  bookingCancellationRequested: 'arcade.booking.cancellation-requested.v1',
+  bookingCancellationAccepted: 'arcade.booking.cancellation-accepted.v1',
+  bookingCancellationRejected: 'arcade.booking.cancellation-rejected.v1',
   inventoryReserved: 'arcade.inventory.reserved.v1',
   inventoryRejected: 'arcade.inventory.rejected.v1',
   inventoryReleased: 'arcade.inventory.released.v1',
@@ -328,10 +331,19 @@ export const bookingCreatedPayloadSchema = bookingSchema.pick({
 }).extend({
   customerEmail: z.email().optional(),
 });
+const mailAddonSchema = z.object({
+  name: z.string().min(1).max(160),
+  quantity: z.number().int().positive().max(500),
+});
 export const paymentEventPayloadSchema = paymentSchema.pick({
   id: true, bookingId: true, amountCents: true, currency: true, status: true,
 }).extend({
   customerEmail: z.email().optional(),
+  purpose: z.enum(['BOOKING', 'RESCHEDULE']).optional(),
+  startAt: z.iso.datetime().optional(),
+  durationMinutes: z.number().int().positive().max(480).optional(),
+  packageCode: z.string().min(1).max(40).nullable().optional(),
+  guestCount: z.number().int().nonnegative().max(500).nullable().optional(),
 });
 export const inventoryEventPayloadSchema = z.object({
   bookingId: z.uuid(),
@@ -370,6 +382,9 @@ export const bookingConfirmedPayloadSchema = z.object({
   offerDiscountCents: z.number().int().nonnegative().default(0),
   loyaltyRedemptionId: z.uuid().nullable().optional(),
   customerEmail: z.email().optional(),
+  startAt: z.iso.datetime().optional(),
+  durationMinutes: z.number().int().positive().max(480).optional(),
+  guestCount: z.number().int().nonnegative().max(500).optional(),
 });
 export const bookingCancelledPayloadSchema = z.object({
   bookingId: z.uuid(),
@@ -389,6 +404,17 @@ export const bookingRescheduledPayloadSchema = z.object({
   toAmountCents: z.number().int().nonnegative(),
   currency: z.string().length(3),
   customerEmail: z.email().optional(),
+  timeZone: z.string().min(1).max(80).optional(),
+  venueName: z.string().min(1).max(160).optional(),
+  durationMinutes: z.number().int().positive().max(480).optional(),
+  fromPackageCode: z.string().min(1).max(40).nullable().optional(),
+  toPackageCode: z.string().min(1).max(40).nullable().optional(),
+  fromGuestCount: z.number().int().nonnegative().max(500).nullable().optional(),
+  toGuestCount: z.number().int().nonnegative().max(500).nullable().optional(),
+  fromAddons: z.array(mailAddonSchema).max(30).optional(),
+  toAddons: z.array(mailAddonSchema).max(30).optional(),
+  couponCode: z.string().min(1).max(40).nullable().optional(),
+  promotionName: z.string().min(1).max(120).nullable().optional(),
 });
 export const paymentRefundedPayloadSchema = z.object({
   refundId: z.uuid(),
@@ -399,11 +425,20 @@ export const paymentRefundedPayloadSchema = z.object({
   currency: z.string().length(3),
   reason: z.string().optional(),
 });
+const rewardVisitSchema = {
+  customerEmail: z.email().optional(),
+  startAt: z.iso.datetime().optional(),
+  durationMinutes: z.number().int().positive().max(480).optional(),
+  packageCode: z.string().min(1).max(40).nullable().optional(),
+  guestCount: z.number().int().nonnegative().max(500).optional(),
+  amountCents: z.number().int().nonnegative().optional(),
+  currency: z.string().length(3).optional(),
+};
 export const loyaltyEarnedPayloadSchema = z.object({
   userId: z.uuid(),
   bookingId: z.uuid().nullable().optional(),
   points: z.number().int().positive(),
-  customerEmail: z.email().optional(),
+  ...rewardVisitSchema,
 });
 export const loyaltyExpiringPayloadSchema = z.object({
   userId: z.uuid(),
@@ -415,7 +450,8 @@ export const loyaltyTierPayloadSchema = z.object({
   userId: z.uuid(),
   fromTier: z.string().nullable(),
   toTier: z.string(),
-  customerEmail: z.email().optional(),
+  points: z.number().int().positive().optional(),
+  ...rewardVisitSchema,
 });
 export const paymentCompletedEventSchema = createEventEnvelopeSchema(
   eventTypes.paymentCompleted, paymentEventPayloadSchema,
@@ -425,6 +461,28 @@ export const bookingConfirmedEventSchema = createEventEnvelopeSchema(
 );
 export const bookingCancelledEventSchema = createEventEnvelopeSchema(
   eventTypes.bookingCancelled, bookingCancelledPayloadSchema,
+);
+export const bookingCancellationNoticeSchema = z.object({
+  bookingId: z.uuid(),
+  userId: z.uuid(),
+  customerEmail: z.email().optional(),
+  reason: z.string().min(1).max(80),
+  note: z.string().max(500).optional(),
+  startAt: z.iso.datetime().optional(),
+  durationMinutes: z.number().int().positive().max(480).optional(),
+  packageCode: z.string().min(1).max(40).nullable().optional(),
+  guestCount: z.number().int().nonnegative().max(500).optional(),
+  refundCents: z.number().int().nonnegative().optional(),
+  currency: z.string().length(3).optional(),
+});
+export const bookingCancellationRequestedEventSchema = createEventEnvelopeSchema(
+  eventTypes.bookingCancellationRequested, bookingCancellationNoticeSchema,
+);
+export const bookingCancellationAcceptedEventSchema = createEventEnvelopeSchema(
+  eventTypes.bookingCancellationAccepted, bookingCancellationNoticeSchema,
+);
+export const bookingCancellationRejectedEventSchema = createEventEnvelopeSchema(
+  eventTypes.bookingCancellationRejected, bookingCancellationNoticeSchema,
 );
 export const bookingCompletedEventSchema = createEventEnvelopeSchema(
   eventTypes.bookingCompleted, bookingCompletedPayloadSchema,

@@ -18,6 +18,9 @@ const empty: BookingRules = {
   slotMinutes: 60,
   refundPolicy: '',
   rescheduleCutoffHours: 24,
+  cancellationCutoffHours: 24,
+  cancellationMode: 'AUTO',
+  cancellationFeePercent: 0,
 };
 
 export function BookingRulesPage() {
@@ -33,7 +36,7 @@ export function BookingRulesPage() {
     getBookingRules()
       .then((loaded) => {
         if (cancelled) return;
-        setRules(loaded);
+        setRules({ ...empty, ...loaded });
         setStatus('ready');
       })
       .catch((loadError) => {
@@ -66,7 +69,7 @@ export function BookingRulesPage() {
     <>
       <PageTitle eyebrow="CELEBRATIONS" title="Booking rules" />
       <p className="mb-5 max-w-3xl text-sm leading-6 text-muted">
-        These rules drive the customer checkout. The hold is the countdown shown after the guest reviews the party. The refund text is shown beside Process payment.
+        These rules drive the customer checkout. The hold is the countdown shown after the guest reviews the party. The refund text is what the customer reads beside Process payment. The cancellation window, mode, and fee are what the server uses.
       </p>
       {status === 'loading' && <ResourceMessage kind="loading">Loading booking rules…</ResourceMessage>}
       {status === 'failed' && !rules.refundPolicy && <ResourceMessage kind="error">{error}</ResourceMessage>}
@@ -93,7 +96,23 @@ export function BookingRulesPage() {
               Reschedule until (hours before start) *
               <input className={inputClass} type="number" min={0} max={720} value={rules.rescheduleCutoffHours} onChange={(event) => setRules({ ...rules, rescheduleCutoffHours: event.target.valueAsNumber })} required />
             </label>
+            <label className={fieldClass}>
+              Cancel until (hours before start) *
+              <input className={inputClass} type="number" min={0} max={720} value={rules.cancellationCutoffHours} onChange={(event) => setRules({ ...rules, cancellationCutoffHours: event.target.valueAsNumber })} required />
+            </label>
+            <label className={fieldClass}>
+              Cancellation *
+              <select className={inputClass} value={rules.cancellationMode} onChange={(event) => setRules({ ...rules, cancellationMode: event.target.value === 'APPROVAL' ? 'APPROVAL' : 'AUTO' })}>
+                <option value="AUTO">Automatic inside the window</option>
+                <option value="APPROVAL">Staff approval inside the window</option>
+              </select>
+            </label>
+            <label className={fieldClass}>
+              Cancellation fee (percent) *
+              <input className={inputClass} type="number" min={0} max={100} value={rules.cancellationFeePercent} onChange={(event) => setRules({ ...rules, cancellationFeePercent: event.target.valueAsNumber })} required />
+            </label>
           </div>
+          <p className="m-0 text-sm text-muted">0 means the customer can cancel until the visit starts. A fee of 0 refunds the full amount paid inside the window. After the window, customers cannot cancel. Staff still can, and that refund is zero unless they enter an amount.</p>
           <label className={fieldClass}>
             Refund policy *
             <textarea className={inputClass} rows={6} value={rules.refundPolicy} onChange={(event) => setRules({ ...rules, refundPolicy: event.target.value })} required />

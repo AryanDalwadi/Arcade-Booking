@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import {
+  bookingCancellationNoticeSchema,
   bookingCreatedEventSchema,
   bookingRescheduledEventSchema,
   eventEnvelopeSchema,
@@ -14,6 +15,7 @@ import {
 import { requireAnyRole } from '@arcade/service-auth';
 import type { Mailer, MailMessage } from '../adapters/mail';
 import { Postgres } from '../adapters/postgres';
+import { cancellationAcceptedLetter, cancellationRejectedLetter, cancellationRequestedLetter, confirmedLetter, earnedLetter, failedLetter, receivedLetter, rescheduledLetter, tierLetter } from './letters';
 
 function templateFor(event: unknown): MailMessage | null {
   const envelope = eventEnvelopeSchema.safeParse(event);
@@ -23,50 +25,35 @@ function templateFor(event: unknown): MailMessage | null {
     const parsed = bookingCreatedEventSchema.parse(event);
     const email = parsed.payload.customerEmail;
     if (!email) return null;
-    return {
-      to: email,
-      subject: 'Arcade booking received — pay to confirm',
-      text: `We received booking ${parsed.payload.id} for ${parsed.payload.durationMinutes} minutes. Complete Razorpay test checkout to confirm the reservation.`,
-    };
+    const letter = receivedLetter(parsed.payload);
+    return { to: email, ...letter };
   }
   if (type === eventTypes.bookingRescheduled) {
     const parsed = bookingRescheduledEventSchema.parse(event);
     const email = parsed.payload.customerEmail;
     if (!email) return null;
-    return {
-      to: email,
-      subject: 'Arcade booking rescheduled',
-      text: `Your booking ${parsed.payload.bookingId} moved from ${parsed.payload.fromStartAt} to ${parsed.payload.toStartAt}.`,
-    };
+    const letter = rescheduledLetter(parsed.payload);
+    return { to: email, ...letter };
   }
   if (type === eventTypes.paymentCompleted) {
     const parsed = paymentCompletedEventSchema.parse(event);
     const email = parsed.payload.customerEmail;
     if (!email) return null;
-    return {
-      to: email,
-      subject: 'Arcade booking confirmed',
-      text: `Payment for booking ${parsed.payload.bookingId} completed. Your session is confirmed.`,
-    };
+    const letter = confirmedLetter(parsed.payload);
+    return { to: email, ...letter };
   }
   if (type === eventTypes.paymentFailed) {
     const parsed = paymentFailedEventSchema.parse(event);
     const email = parsed.payload.customerEmail;
     if (!email) return null;
-    return {
-      to: email,
-      subject: 'Arcade payment failed',
-      text: `Payment for booking ${parsed.payload.bookingId} failed. You can retry checkout from My Bookings.`,
-    };
+    const letter = failedLetter(parsed.payload);
+    return { to: email, ...letter };
   }
   if (type === eventTypes.loyaltyEarned) {
     const parsed = loyaltyEarnedEventSchema.parse(event);
     if (!parsed.payload.customerEmail) return null;
-    return {
-      to: parsed.payload.customerEmail,
-      subject: 'Arcade reward points earned',
-      text: `You earned ${parsed.payload.points} reward points${parsed.payload.bookingId ? ` from booking ${parsed.payload.bookingId}` : ''}.`,
-    };
+    const letter = earnedLetter(parsed.payload);
+    return { to: parsed.payload.customerEmail, ...letter };
   }
   if (type === eventTypes.loyaltyExpiring) {
     const parsed = loyaltyExpiringEventSchema.parse(event);
@@ -80,11 +67,22 @@ function templateFor(event: unknown): MailMessage | null {
   if (type === eventTypes.loyaltyTierChanged) {
     const parsed = loyaltyTierChangedEventSchema.parse(event);
     if (!parsed.payload.customerEmail) return null;
-    return {
-      to: parsed.payload.customerEmail,
-      subject: 'Your Arcade rewards tier changed',
-      text: `Your rewards tier is now ${parsed.payload.toTier}${parsed.payload.fromTier ? ` (was ${parsed.payload.fromTier})` : ''}.`,
-    };
+    const letter = tierLetter(parsed.payload);
+    return { to: parsed.payload.customerEmail, ...letter };
+  }
+  if (
+    type === eventTypes.bookingCancellationRequested
+    || type === eventTypes.bookingCancellationAccepted
+    || type === eventTypes.bookingCancellationRejected
+  ) {
+    const notice = bookingCancellationNoticeSchema.parse((event as { payload?: unknown }).payload);
+    if (!notice.customerEmail) return null;
+    const letter = type === eventTypes.bookingCancellationRequested
+      ? cancellationRequestedLetter(notice)
+      : type === eventTypes.bookingCancellationAccepted
+        ? cancellationAcceptedLetter(notice)
+        : cancellationRejectedLetter(notice);
+    return { to: notice.customerEmail, ...letter };
   }
   if (type === eventTypes.inventoryRejected) {
     const parsed = inventoryRejectedEventSchema.parse(event);

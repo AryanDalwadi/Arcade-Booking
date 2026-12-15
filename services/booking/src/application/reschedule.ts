@@ -187,6 +187,7 @@ type Built = {
   actorId: string;
   actorRole: string;
   customerEmail?: string;
+  venueName?: string;
   preview: Preview;
   lines: PriceLine[];
   timeZone: string;
@@ -263,7 +264,9 @@ async function prepare(deps: Deps, req: Request, res: Response, staffSettle = fa
   const currentStart = new Date(String(row.start_at)).toISOString();
   const nextStart = new Date(input.data.startAt).toISOString();
   const party = Boolean(row.venue_id);
-  const timeZone = party && deps.parties ? await deps.parties.venue(String(row.venue_id)).then((venue) => venue.timezone || 'Asia/Kolkata').catch(() => 'Asia/Kolkata') : 'Asia/Kolkata';
+  const venue = party && deps.parties ? await deps.parties.venue(String(row.venue_id)).catch(() => null) : null;
+  const timeZone = venue?.timezone || 'Asia/Kolkata';
+  const venueName = venue?.name;
   const asksForPartyChange = party && (input.data.guestCount != null || input.data.packageCode != null || input.data.addons != null);
   const partyChange = asksForPartyChange ? await resolvePartyChange(deps, row, input.data, nextStart, timeZone) : { changed: false as const };
   if ('error' in partyChange) {
@@ -283,6 +286,7 @@ async function prepare(deps: Deps, req: Request, res: Response, staffSettle = fa
     return {
       row, actorId: actorFor(auth?.subject, String(row.user_id)), actorRole: staff ? 'STAFF' : 'CUSTOMER',
       customerEmail: auth?.email,
+      ...(venueName ? { venueName } : {}),
       preview: { ...emptyPreview(row, currentStart, true, true), reasons: [], current: booked, next: booked },
       lines: [], timeZone,
     };
@@ -357,6 +361,7 @@ async function prepare(deps: Deps, req: Request, res: Response, staffSettle = fa
     lines,
     timeZone,
     customerEmail: auth?.email,
+    ...(venueName ? { venueName } : {}),
     ...(partyChange.changed
       ? {
           guestCount: partyChange.guestCount,
@@ -730,6 +735,7 @@ async function openDifference(deps: Deps, built: Built) {
       amountCents: built.preview.differenceCents,
       currency: built.preview.currency,
       startAt: built.preview.startAt,
+      ...(built.customerEmail ? { customerEmail: built.customerEmail } : {}),
     }),
   }).catch(() => null);
   const body = await response?.json().catch(() => null) as { success?: boolean; data?: unknown } | null;
@@ -835,6 +841,17 @@ async function commitMove(deps: Deps, built: Built, holdId?: string) {
         toAmountCents: preview.amountCents,
         currency: preview.currency.trim(),
         ...(built.customerEmail ? { customerEmail: built.customerEmail } : {}),
+        timeZone: built.timeZone,
+        ...(built.venueName ? { venueName: built.venueName } : {}),
+        ...(Number(saved.duration_minutes) > 0 ? { durationMinutes: Number(saved.duration_minutes) } : {}),
+        fromPackageCode: built.row.package_code ? String(built.row.package_code) : null,
+        toPackageCode: String(built.packageCode ?? built.row.package_code ?? '') || null,
+        fromGuestCount: built.row.guest_count == null ? null : Number(built.row.guest_count),
+        toGuestCount: (built.guestCount ?? built.row.guest_count) == null ? null : Number(built.guestCount ?? built.row.guest_count),
+        fromAddons: mailAddons(fromAddons),
+        toAddons: mailAddons(toAddons),
+        ...(priced.coupon?.code ? { couponCode: priced.coupon.code } : {}),
+        ...(priced.promotion?.name ? { promotionName: priced.promotion.name } : {}),
       },
     });
     await client.query('INSERT INTO outbox(event_id,topic,payload) VALUES($1,$2,$3)', [event.eventId, event.eventType, event]);
@@ -868,6 +885,12 @@ async function commitMove(deps: Deps, built: Built, holdId?: string) {
       packageCode: built.packageCode ?? built.row.package_code ?? null,
       bookingKind: built.row.venue_id ? 'PARTY' : 'MACHINE',
       ...(preview.loyaltyReleased && built.row.loyalty_redemption_id ? { releaseRedemptionId: built.row.loyalty_redemption_id } : {}),
+      ...(built.customerEmail ? { customerEmail: built.customerEmail } : {}),
+      startAt: preview.startAt,
+      ...(Number(built.row.duration_minutes) > 0 ? { durationMinutes: Number(built.durationMinutes ?? built.row.duration_minutes) } : {}),
+      ...((built.guestCount ?? built.row.guest_count) != null ? { guestCount: Number(built.guestCount ?? built.row.guest_count) } : {}),
+      amountCents: preview.amountCents,
+      currency: preview.currency,
     }).catch(() => undefined);
     if (adjusted) {
       await deps.db.query(`UPDATE booking_reschedules SET points_delta=$2 WHERE id=$1`, [moved.historyId, adjusted.earnPoints]);
@@ -934,6 +957,12 @@ async function addonSnapshot(client: PoolClient, bookingId: string): Promise<Add
       .filter((topping) => topping.line_key === row.line_key)
       .map((topping) => ({ key: String(topping.topping_key ?? ''), quantity: Number(topping.quantity ?? 1) })),
   }));
+}
+
+function mailAddons(snaps: AddonSnap[]) {
+  return snaps
+    .filter((item) => item.name.trim())
+    .map((item) => ({ name: item.name.trim(), quantity: Math.max(1, Math.round(item.quantity) || 1) }));
 }
 
 function quotedSnapshot(lines: QuotedAddonLine[]): AddonSnap[] {

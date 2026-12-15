@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Router } from 'express';
+import { z } from 'zod';
 import {
   bookingCreatedEventSchema,
   eventTypes,
@@ -84,13 +85,13 @@ export async function handleEvent(db: Postgres, event: unknown, holdSeconds = 60
   });
 }
 
-export async function releaseReservation(db: Postgres, bookingId: string, reason: string): Promise<boolean> {
+export async function releaseReservation(db: Postgres, bookingId: string, reason: string, includeCommitted = false): Promise<boolean> {
   return db.transaction(async (client) => {
     const updated = await client.query<ReservationRow>(
       `UPDATE reservations
        SET status='RELEASED', committed=false, hold_expires_at=NULL
        WHERE booking_id=$1 AND status='RESERVED'
-         AND NOT (committed=true AND hold_expires_at IS NULL)
+         ${includeCommitted ? '' : 'AND NOT (committed=true AND hold_expires_at IS NULL)'}
        RETURNING booking_id, machine_id, start_at, duration_minutes, status`,
       [bookingId],
     );
@@ -213,6 +214,14 @@ export function inventoryRoutes(db: Postgres): Router {
     );
     await db.query(`UPDATE reservations SET status='RELEASED', hold_expires_at=NULL WHERE booking_id=$1`, [holdId]);
     return res.json({ success: true, data: { bookingId } });
+  });
+  router.post('/reservations/:bookingId/release', requireAnyRole('ADMIN', 'STAFF'), async (req, res) => {
+    const bookingId = z.uuid().safeParse(req.params.bookingId);
+    if (!bookingId.success) {
+      return res.status(400).json({ success: false, message: 'That booking was not found', code: 'VALIDATION_ERROR' });
+    }
+    const released = await releaseReservation(db, bookingId.data, 'Booking cancelled', true);
+    return res.json({ success: true, data: { released } });
   });
   router.post('/reschedule-holds/:holdId/release', requireAnyRole('ADMIN', 'STAFF'), async (req, res) => {
     await db.query(

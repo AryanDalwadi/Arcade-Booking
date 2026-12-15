@@ -235,6 +235,12 @@ export function loyaltyRoutes(db: Postgres) {
       packageCode: z.string().nullable().optional(),
       bookingKind: z.enum(['PARTY', 'MACHINE']),
       releaseRedemptionId: z.uuid().optional(),
+      customerEmail: z.email().optional(),
+      startAt: z.iso.datetime().optional(),
+      durationMinutes: z.number().int().positive().max(480).optional(),
+      guestCount: z.number().int().nonnegative().max(500).optional(),
+      amountCents: z.number().int().nonnegative().optional(),
+      currency: z.string().length(3).optional(),
     }).parse(req.body);
     const data = await withBook(db, (book) => {
       let released = false;
@@ -273,6 +279,10 @@ export async function handleLoyaltyEvent(db: Postgres, event: unknown) {
         loyaltyDiscountCents: Number(payload.loyaltyDiscountCents ?? 0),
         offerDiscountCents: Number(payload.offerDiscountCents ?? 0),
         customerEmail: typeof payload.customerEmail === 'string' ? payload.customerEmail : undefined,
+        ...(typeof payload.startAt === 'string' ? { startAt: payload.startAt } : {}),
+        ...(Number(payload.durationMinutes) > 0 ? { durationMinutes: Number(payload.durationMinutes) } : {}),
+        ...(payload.guestCount != null && Number.isInteger(Number(payload.guestCount)) ? { guestCount: Number(payload.guestCount) } : {}),
+        ...(typeof payload.currency === 'string' ? { currency: payload.currency } : {}),
       });
     });
     return;

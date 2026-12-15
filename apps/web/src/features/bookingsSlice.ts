@@ -44,6 +44,11 @@ export type BookingListItem = Omit<Booking, 'machineId' | 'couponCode'> & {
   loyaltyPoints: number;
   loyaltyDiscountCents: number;
   addons?: BookingAddonLine[];
+  cancellationId?: string | null;
+  cancellationStatus?: string | null;
+  cancellationReason?: string | null;
+  cancellationRefundCents?: number | null;
+  cancellationCurrency?: string | null;
 };
 
 type BookingWire = Partial<BookingListItem> & {
@@ -105,6 +110,11 @@ function normalizeBooking(value: BookingWire): BookingListItem {
     loyaltyDiscountCents: Number(value.loyaltyDiscountCents ?? value.loyalty_discount_cents ?? 0),
     createdAt: new Date(String(value.createdAt ?? value.created_at)).toISOString(),
     addons: Array.isArray(value.addons) ? value.addons : [],
+    cancellationId: textOrNull(value.cancellationId),
+    cancellationStatus: textOrNull(value.cancellationStatus),
+    cancellationReason: textOrNull(value.cancellationReason),
+    cancellationRefundCents: value.cancellationRefundCents == null ? null : Number(value.cancellationRefundCents),
+    cancellationCurrency: textOrNull(value.cancellationCurrency),
   };
 }
 

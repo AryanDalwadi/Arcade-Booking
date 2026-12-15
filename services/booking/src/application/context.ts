@@ -33,6 +33,8 @@ import { quoteAddons, type AddonOfferInput, type QuotedAddonLine } from './party
 import { HOLD_TTL_SECONDS, bookingHoldKeys } from './holds';
 import { needsPriceConfirm, type PriceLine } from '../domain/offers';
 import { attachHoldOffers, offerAdminRouter, priceBooking, redeemOfferUses, releaseOfferUses, reserveOffers, sendOfferError } from './offers';
+import { cancellationReasonLabel } from '../domain/cancel';
+import { registerCancellationRoutes } from './cancel';
 import { registerRescheduleRoutes } from './reschedule';
 
 function isPartyOverlap(error: unknown): boolean {
@@ -204,6 +206,7 @@ export function bookingRoutes(
   const router = Router();
   router.use(offerAdminRouter(db));
   registerRescheduleRoutes(router, { db, quotes, inventory, parties, loyalty, paymentServiceUrl });
+  registerCancellationRoutes(router, { db, inventory, parties, loyalty, paymentServiceUrl });
   router.post('/coupon-preview', async (req, res) => {
     const input = z.object({
       couponCode: z.string().trim().min(1).max(40).optional(),
@@ -618,7 +621,7 @@ export function bookingRoutes(
       ? 'SELECT * FROM bookings WHERE user_id=$1 ORDER BY created_at DESC'
       : 'SELECT * FROM bookings ORDER BY created_at DESC';
     const rows = (await db.query(sql, values)).rows as Array<Record<string, unknown>>;
-    res.json({ success: true, data: await attachAddonLines(db, rows) });
+    res.json({ success: true, data: await attachLatestCancellation(db, await attachAddonLines(db, rows)) });
   });
   router.post('/party-quote', async (req, res) => {
     const input = createPartyBookingSchema.parse(req.body);
@@ -1562,6 +1565,38 @@ export async function reservedChoiceQuantities(
   return reserved;
 }
 
+async function attachLatestCancellation(db: Postgres, rows: Array<Record<string, unknown>>) {
+  if (rows.length === 0) return rows;
+  const latest = (await db.query<{
+    booking_id: string;
+    id: string;
+    status: string;
+    reason_code: string;
+    refund_cents: number;
+    currency: string;
+  }>(
+    `SELECT DISTINCT ON (booking_id)
+       booking_id, id, status, reason_code, refund_cents, currency
+     FROM booking_cancellations
+     WHERE booking_id = ANY($1::uuid[])
+     ORDER BY booking_id, created_at DESC`,
+    [rows.map((row) => String(row.id))],
+  )).rows;
+  const byBooking = new Map(latest.map((row) => [row.booking_id, row]));
+  return rows.map((row) => {
+    const cancellation = byBooking.get(String(row.id));
+    if (!cancellation) return row;
+    return {
+      ...row,
+      cancellationId: cancellation.id,
+      cancellationStatus: cancellation.status,
+      cancellationReason: cancellationReasonLabel(cancellation.reason_code),
+      cancellationRefundCents: Number(cancellation.refund_cents),
+      cancellationCurrency: String(cancellation.currency).trim(),
+    };
+  });
+}
+
 async function attachAddonLines(db: Postgres, rows: Array<Record<string, unknown>>) {
   if (rows.length === 0) return rows;
   const ids = rows.map((row) => String(row.id));
@@ -1660,6 +1695,9 @@ async function publishConfirmed(db: Postgres, row: Record<string, unknown>, cust
       offerDiscountCents: Number(row.promotion_discount_cents ?? 0) + Number(row.coupon_discount_cents ?? 0),
       loyaltyRedemptionId: row.loyalty_redemption_id ? String(row.loyalty_redemption_id) : null,
       ...(customerEmail ? { customerEmail } : {}),
+      ...(row.start_at ? { startAt: new Date(String(row.start_at)).toISOString() } : {}),
+      ...(Number(row.duration_minutes) > 0 && Number(row.duration_minutes) <= 480 ? { durationMinutes: Number(row.duration_minutes) } : {}),
+      ...(row.guest_count != null ? { guestCount: Number(row.guest_count) } : {}),
     },
   });
   await db.query('INSERT INTO outbox(event_id,topic,payload) VALUES($1,$2,$3)', [event.eventId, event.eventType, event]);

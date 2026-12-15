@@ -6,6 +6,7 @@ export interface SlotAvailability {
   holdReschedule?(input: { holdId: string; machineId: string; startAt: string; durationMinutes: number; holdExpiresAt: string; excludeBookingId: string }): Promise<void>;
   commitReschedule?(holdId: string, bookingId: string): Promise<void>;
   releaseReschedule?(holdId: string): Promise<void>;
+  releaseReservation?(bookingId: string): Promise<void>;
 }
 
 export class InventoryClient implements SlotAvailability {
@@ -49,6 +50,10 @@ export class InventoryClient implements SlotAvailability {
 
   releaseReschedule(holdId: string) {
     return this.post(`/v1/reschedule-holds/${holdId}/release`, {});
+  }
+
+  releaseReservation(bookingId: string) {
+    return this.post(`/v1/reservations/${bookingId}/release`, {});
   }
 
   private async post(path: string, body: unknown) {
