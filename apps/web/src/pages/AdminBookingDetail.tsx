@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import type { ApiSuccess } from '@arcade/contracts';
-import { api } from '../api';
-import { fieldClass, inputClass, textButtonClass } from '../components/ui';
+import { api, gatewayUrl } from '../api';
+import { fieldClass, inputClass, secondaryButtonClass, textButtonClass } from '../components/ui';
 import type { BookingListItem } from '../features/bookingsSlice';
 
 type Change = {
@@ -47,14 +48,22 @@ type RefundRow = {
 
 type PointEntry = { bookingId?: string | null; type: string; points: number };
 
-export function AdminBookingDetail(props: { booking: BookingListItem; canDecide?: boolean; onChanged?: () => void }) {
+export function AdminBookingDetail(props: { booking: BookingListItem; canDecide?: boolean; canComplete?: boolean; onChanged?: () => void; onCompleted?: () => void }) {
   const booking = props.booking;
   const [promotionName, setPromotionName] = useState<string | null>(null);
   const [changes, setChanges] = useState<Change[] | null>(null);
   const [payments, setPayments] = useState<PaymentRow[] | null>(null);
   const [refunds, setRefunds] = useState<RefundRow[] | null>(null);
+  const [documents, setDocuments] = useState<Array<{ documentNumber: string; kind: string; amountCents: number; currency: string }>>([]);
   const [earned, setEarned] = useState<number | null>(null);
   const [error, setError] = useState('');
+  const [downloading, setDownloading] = useState('');
+  const [completing, setCompleting] = useState(false);
+  const [visitStatus, setVisitStatus] = useState(booking.status);
+
+  useEffect(() => {
+    setVisitStatus(booking.status);
+  }, [booking.id, booking.status]);
   const money = (cents: number) => formatMoney(cents, booking.currency);
 
   useEffect(() => {
@@ -64,13 +73,15 @@ export function AdminBookingDetail(props: { booking: BookingListItem; canDecide?
       api<ApiSuccess<{ promotionName: string | null; changes: Change[] }>>(`/api/booking/bookings/${booking.id}/reschedules`),
       api<ApiSuccess<PaymentRow[]>>(`/api/payment/payments/by-booking/${booking.id}/list`).catch(() => ({ data: [] as PaymentRow[] })),
       api<ApiSuccess<RefundRow[]>>(`/api/payment/refunds/by-booking/${booking.id}`).catch(() => ({ data: [] as RefundRow[] })),
+      api<ApiSuccess<Array<{ documentNumber: string; kind: string; amountCents: number; currency: string }>>>(`/api/booking/bookings/${booking.id}/documents`).catch(() => ({ data: [] })),
       api<ApiSuccess<PointEntry[]>>(`/api/loyalty/customers/${booking.userId}/history`).catch(() => ({ data: [] as PointEntry[] })),
-    ]).then(([story, paymentRows, refundRows, history]) => {
+    ]).then(([story, paymentRows, refundRows, documentRows, history]) => {
       if (!live) return;
       setPromotionName(story.data.promotionName);
       setChanges(story.data.changes);
       setPayments(paymentRows.data);
       setRefunds(refundRows.data);
+      setDocuments(documentRows.data);
       setEarned(history.data
         .filter((entry) => entry.bookingId === booking.id && (entry.type === 'EARN' || entry.type === 'EARN_PENDING' || entry.type === 'REVERSAL'))
         .reduce((sum, entry) => sum + entry.points, 0));
@@ -80,45 +91,210 @@ export function AdminBookingDetail(props: { booking: BookingListItem; canDecide?
     return () => { live = false; };
   }, [booking.id, booking.userId, booking.amountCents, booking.startAt]);
 
+  async function downloadReceipt(documentNumber: string) {
+    setDownloading(documentNumber);
+    setError('');
+    try {
+      const token = localStorage.getItem('arcade.auth.token');
+      const response = await fetch(`${gatewayUrl}/api/booking/bookings/${booking.id}/documents/${encodeURIComponent(documentNumber)}.pdf`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => null) as { message?: string } | null;
+        throw new Error(body?.message || 'Receipt is not available');
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const link = window.document.createElement('a');
+      link.href = url;
+      link.download = `${documentNumber.replaceAll('/', '-')}.pdf`;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Receipt is not available');
+    } finally {
+      setDownloading('');
+    }
+  }
+
+  async function completeVisit() {
+    setCompleting(true);
+    setError('');
+    try {
+      await api(`/api/booking/bookings/${booking.id}/complete`, { method: 'POST' });
+      setVisitStatus('COMPLETED');
+      props.onCompleted?.();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'The visit could not be completed');
+    } finally {
+      setCompleting(false);
+    }
+  }
+
   return (
     <div className="grid gap-4 py-2 text-sm">
       {error && <p className="text-rose-300">{error}</p>}
+      {props.canComplete && visitStatus === 'CONFIRMED' && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line px-4 py-3">
+          <p>Mark this visit completed when the guests have finished. They can then rate it.</p>
+          <button type="button" className={secondaryButtonClass('w-auto')} disabled={completing} onClick={() => void completeVisit()}>
+            {completing ? 'Completing…' : 'Complete visit'}
+          </button>
+        </div>
+      )}
+      {visitStatus === 'COMPLETED' && props.canComplete && (
+        <p className="text-muted">This visit is completed. The customer can rate it from My bookings.</p>
+      )}
       <section>
         <p className="font-semibold">This booking</p>
-        <dl className="mt-2 grid gap-1">
-          <Line label="Booked on" value={new Date(booking.createdAt).toLocaleString()} />
-          <Line label="Visit" value={`${new Date(booking.startAt).toLocaleString()} · ${booking.durationMinutes} min`} />
-          {booking.packageCode && (
-            <Line label="Package" value={`${booking.packageCode}${booking.guestCount ? `, ${booking.guestCount} guests` : ''}`} money={booking.packageCents > 0 ? money(booking.packageCents) : undefined} />
+        <dl className="mt-3 grid gap-3 sm:grid-cols-3">
+          {booking.bookingNumber && (
+            <div>
+              <dt className="text-xs uppercase tracking-wide text-muted">Booking number</dt>
+              <dd className="mt-1">{booking.bookingNumber}</dd>
+            </div>
           )}
-          {(booking.addons ?? []).map((line) => (
-            <Line key={`${line.addonId}-${line.name}-${line.quantity}`} label="Add-on" value={`${line.name} × ${line.quantity}`} money={line.lineTotalCents ? money(line.lineTotalCents) : undefined} />
-          ))}
-          {booking.promotionDiscountCents > 0 && <Line label="Promotion" value={promotionName ?? 'Promotion'} money={money(-booking.promotionDiscountCents)} />}
-          {booking.couponCode && <Line label="Coupon" value={booking.couponCode} money={money(-booking.couponDiscountCents)} />}
-          {booking.loyaltyPoints > 0 && <Line label="Points used" value={`${booking.loyaltyPoints} points`} money={money(-booking.loyaltyDiscountCents)} />}
-          {earned != null && <Line label="Reward earned" value={earned > 0 ? `${earned} points` : 'No points earned on this booking'} />}
-          <Line label="Total" value="" money={money(booking.amountCents)} />
+          <div>
+            <dt className="text-xs uppercase tracking-wide text-muted">Booked on</dt>
+            <dd className="mt-1">{new Date(booking.createdAt).toLocaleString()}</dd>
+          </div>
+          <div>
+            <dt className="text-xs uppercase tracking-wide text-muted">Visit</dt>
+            <dd className="mt-1">{new Date(booking.startAt).toLocaleString()} · {booking.durationMinutes} min</dd>
+          </div>
         </dl>
+        <div className="mt-4 overflow-hidden rounded-2xl border border-line">
+          <table className="w-full text-left">
+            <thead className="text-xs uppercase tracking-wide text-muted">
+              <tr>
+                <th className="px-3 py-2 font-medium">Description</th>
+                <th className="px-3 py-2 text-right font-medium">Qty</th>
+                <th className="px-3 py-2 text-right font-medium">Amount</th>
+              </tr>
+            </thead>
+            <tbody>
+              {booking.packageCode && (
+                <tr className="border-t border-line">
+                  <td className="px-3 py-2">{booking.packageCode}{booking.guestCount ? ` · ${booking.guestCount} guests` : ''}</td>
+                  <td className="px-3 py-2 text-right">1</td>
+                  <td className="px-3 py-2 text-right">{booking.packageCents > 0 ? money(booking.packageCents) : ''}</td>
+                </tr>
+              )}
+              {(booking.addons ?? []).map((line) => (
+                <tr key={`${line.addonId}-${line.name}-${line.quantity}`} className="border-t border-line">
+                  <td className="px-3 py-2">{line.name}</td>
+                  <td className="px-3 py-2 text-right">{line.quantity}</td>
+                  <td className="px-3 py-2 text-right">{line.lineTotalCents ? money(line.lineTotalCents) : ''}</td>
+                </tr>
+              ))}
+              {booking.promotionDiscountCents > 0 && (
+                <tr className="border-t border-line">
+                  <td className="px-3 py-2" colSpan={2}>{promotionName ?? 'Promotion'}</td>
+                  <td className="px-3 py-2 text-right">{money(-booking.promotionDiscountCents)}</td>
+                </tr>
+              )}
+              {booking.couponCode && (
+                <tr className="border-t border-line">
+                  <td className="px-3 py-2" colSpan={2}>Coupon {booking.couponCode}</td>
+                  <td className="px-3 py-2 text-right">{money(-booking.couponDiscountCents)}</td>
+                </tr>
+              )}
+              {booking.loyaltyPoints > 0 && (
+                <tr className="border-t border-line">
+                  <td className="px-3 py-2" colSpan={2}>Points used · {booking.loyaltyPoints}</td>
+                  <td className="px-3 py-2 text-right">{money(-booking.loyaltyDiscountCents)}</td>
+                </tr>
+              )}
+              <tr className="border-t border-line font-semibold">
+                <td className="px-3 py-2" colSpan={2}>Total</td>
+                <td className="px-3 py-2 text-right">{money(booking.amountCents)}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        {earned != null && (
+          <p className="mt-2 text-muted">Reward earned · {earned > 0 ? `${earned} points` : 'No points earned on this booking'}</p>
+        )}
+      </section>
+      <section>
+        <p className="font-semibold">Receipts</p>
+        {documents.length === 0 && <p className="mt-2 text-muted">A receipt is issued when a payment is captured.</p>}
+        {documents.length > 0 && (
+          <div className="mt-2 overflow-hidden rounded-2xl border border-line">
+            <table className="w-full text-left">
+              <thead className="text-xs uppercase tracking-wide text-muted">
+                <tr>
+                  <th className="px-3 py-2 font-medium">Bill</th>
+                  <th className="px-3 py-2 font-medium">Type</th>
+                  <th className="px-3 py-2 text-right font-medium">Amount</th>
+                  <th className="px-3 py-2 text-right font-medium"> </th>
+                </tr>
+              </thead>
+              <tbody>
+                {documents.map((document) => (
+                  <tr key={document.documentNumber} className="border-t border-line">
+                    <td className="px-3 py-2">
+                      <Link className="underline" to={`/admin/bookings/${booking.id}/receipts/${encodeURIComponent(document.documentNumber)}`}>
+                        {document.documentNumber}
+                      </Link>
+                    </td>
+                    <td className="px-3 py-2">{document.kind === 'CREDIT_NOTE' ? 'Credit note' : 'Bill'}</td>
+                    <td className="px-3 py-2 text-right">{money(document.amountCents)}</td>
+                    <td className="px-3 py-2 text-right">
+                      <button
+                        type="button"
+                        className="rounded-full border border-mint px-3 py-1 text-xs font-semibold text-mint"
+                        disabled={downloading === document.documentNumber}
+                        onClick={() => void downloadReceipt(document.documentNumber)}
+                      >
+                        Download PDF
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
       <section>
         <p className="font-semibold">Payment</p>
-        {payments && payments.length === 0 && <p className="mt-2 text-muted">No payment recorded.</p>}
-        <div className="mt-2 grid gap-2">
-          {payments?.map((payment) => (
-            <p key={payment.id}>
-              {paymentPurpose(payment.purpose)} · {paymentMethod(payment.provider)} · {money(payment.amountCents)} · {payment.status.replaceAll('_', ' ')}
-              {payment.createdAt ? ` · ${new Date(payment.createdAt).toLocaleString()}` : ''}
-            </p>
-          ))}
-          {refunds?.map((refund) => (
-            <p key={refund.id}>
-              Refund · {money(refund.amountCents)} · {refund.status.replaceAll('_', ' ')}
-              {refund.reason?.startsWith('RESCHEDULE') ? ' · reschedule' : refund.reason?.startsWith('CANCELLATION') ? ' · cancellation' : refund.reason ? ` · ${refund.reason}` : ''}
-              {` · ${new Date(refund.createdAt).toLocaleString()}`}
-            </p>
-          ))}
-        </div>
+        {payments && payments.length === 0 && (!refunds || refunds.length === 0) && <p className="mt-2 text-muted">No payment recorded.</p>}
+        {((payments && payments.length > 0) || (refunds && refunds.length > 0)) && (
+          <div className="mt-2 overflow-hidden rounded-2xl border border-line">
+            <table className="w-full text-left">
+              <thead className="text-xs uppercase tracking-wide text-muted">
+                <tr>
+                  <th className="px-3 py-2 font-medium">Type</th>
+                  <th className="px-3 py-2 font-medium">Method</th>
+                  <th className="px-3 py-2 text-right font-medium">Amount</th>
+                  <th className="px-3 py-2 font-medium">Status</th>
+                  <th className="px-3 py-2 font-medium">When</th>
+                </tr>
+              </thead>
+              <tbody>
+                {payments?.map((payment) => (
+                  <tr key={payment.id} className="border-t border-line">
+                    <td className="px-3 py-2">{paymentPurpose(payment.purpose)}</td>
+                    <td className="px-3 py-2">{paymentMethod(payment.provider)}</td>
+                    <td className="px-3 py-2 text-right">{money(payment.amountCents)}</td>
+                    <td className="px-3 py-2">{payment.status.replaceAll('_', ' ')}</td>
+                    <td className="px-3 py-2">{payment.createdAt ? new Date(payment.createdAt).toLocaleString() : ''}</td>
+                  </tr>
+                ))}
+                {refunds?.map((refund) => (
+                  <tr key={refund.id} className="border-t border-line">
+                    <td className="px-3 py-2">Refund</td>
+                    <td className="px-3 py-2">{refundReason(refund.reason)}</td>
+                    <td className="px-3 py-2 text-right">{money(refund.amountCents)}</td>
+                    <td className="px-3 py-2">{refund.status.replaceAll('_', ' ')}</td>
+                    <td className="px-3 py-2">{new Date(refund.createdAt).toLocaleString()}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
       <section>
         <p className="font-semibold">Reschedules</p>
@@ -296,15 +472,6 @@ function ChangeBlock(props: { change: Change; money: (cents: number) => string }
   );
 }
 
-function Line(props: { label: string; value: string; money?: string }) {
-  return (
-    <div className="flex justify-between gap-3">
-      <dt>{props.label}{props.value ? ` · ${props.value}` : ''}</dt>
-      {props.money && <dd>{props.money}</dd>}
-    </div>
-  );
-}
-
 function paymentMethod(provider: string) {
   if (provider === 'RAZORPAY') return 'Razorpay';
   if (provider === 'SIMULATED') return 'Simulated checkout';
@@ -313,6 +480,12 @@ function paymentMethod(provider: string) {
 
 function paymentPurpose(purpose: string | undefined) {
   return purpose === 'RESCHEDULE' ? 'Reschedule difference' : 'Booking payment';
+}
+
+function refundReason(reason: string | null) {
+  if (reason?.startsWith('RESCHEDULE')) return 'Reschedule';
+  if (reason?.startsWith('CANCELLATION')) return 'Cancellation';
+  return reason?.trim() || 'Refund';
 }
 
 function when(iso: string) {

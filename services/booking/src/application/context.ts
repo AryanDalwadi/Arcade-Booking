@@ -35,6 +35,11 @@ import { needsPriceConfirm, type PriceLine } from '../domain/offers';
 import { attachHoldOffers, offerAdminRouter, priceBooking, redeemOfferUses, releaseOfferUses, reserveOffers, sendOfferError } from './offers';
 import { cancellationReasonLabel } from '../domain/cancel';
 import { registerCancellationRoutes } from './cancel';
+import { registerReviewRoutes } from './reviews';
+import { renderReceiptPdf } from '../domain/receiptPdf';
+import { readStoredSnapshot, SnapshotError } from '../domain/snapshot';
+import { assignBookingNumber, issueDocument, presentDocument, syncBookingDocuments } from './documents';
+import { ensureDocumentSnapshot, type DocumentSources } from './receiptSnapshot';
 import { registerRescheduleRoutes } from './reschedule';
 
 function isPartyOverlap(error: unknown): boolean {
@@ -89,10 +94,19 @@ export async function applyPaymentResult(
   }
 }
 
-export async function handleBookingEvent(db: Postgres, event: unknown): Promise<void> {
+export async function handleBookingEvent(db: Postgres, event: unknown, sources?: DocumentSources): Promise<void> {
   const eventType = (event as { eventType?: string })?.eventType;
   if (eventType === eventTypes.paymentRefunded) {
     const parsed = paymentRefundedEventSchema.parse(event);
+    await issueDocument(db, {
+      bookingId: parsed.payload.bookingId,
+      kind: 'CREDIT_NOTE',
+      refundId: parsed.payload.refundId,
+      amountCents: parsed.payload.amountCents,
+      currency: parsed.payload.currency,
+      issuedAt: parsed.occurredAt,
+      refundReason: parsed.payload.reason ?? null,
+    }, sources);
     if (parsed.payload.amountCents >= parsed.payload.cashPaidCents) {
       await releaseOfferUses(db, { bookingId: parsed.payload.bookingId, fromStatus: 'REDEEMED' });
     }
@@ -108,6 +122,18 @@ export async function handleBookingEvent(db: Postgres, event: unknown): Promise<
       eventType === eventTypes.paymentCompleted ? 'COMPLETED' : 'FAILED',
       parsed.payload.customerEmail,
     );
+    if (eventType === eventTypes.paymentCompleted) {
+      await issueDocument(db, {
+        bookingId: parsed.payload.bookingId,
+        kind: 'BILL',
+        paymentId: parsed.payload.id,
+        amountCents: parsed.payload.amountCents,
+        currency: parsed.payload.currency,
+        issuedAt: parsed.occurredAt,
+        purpose: parsed.payload.purpose === 'RESCHEDULE' ? 'RESCHEDULE' : 'BOOKING',
+        customerEmail: parsed.payload.customerEmail ?? null,
+      }, sources);
+    }
     return;
   }
   if (eventType === eventTypes.inventoryReleased) {
@@ -202,11 +228,13 @@ export function bookingRoutes(
   parties?: PartyCatalog,
   loyalty?: LoyaltyClient,
   paymentServiceUrl?: string,
+  documentSources?: DocumentSources,
 ): Router {
   const router = Router();
+  registerReviewRoutes(router, { db, identityUrl: documentSources?.identityUrl });
   router.use(offerAdminRouter(db));
-  registerRescheduleRoutes(router, { db, quotes, inventory, parties, loyalty, paymentServiceUrl });
-  registerCancellationRoutes(router, { db, inventory, parties, loyalty, paymentServiceUrl });
+  registerRescheduleRoutes(router, { db, quotes, inventory, parties, loyalty, paymentServiceUrl, documentSources });
+  registerCancellationRoutes(router, { db, inventory, parties, loyalty, paymentServiceUrl, documentSources });
   router.post('/coupon-preview', async (req, res) => {
     const input = z.object({
       couponCode: z.string().trim().min(1).max(40).optional(),
@@ -308,6 +336,7 @@ export function bookingRoutes(
           [userId, input.machineId, input.startAt, input.durationMinutes, priced.payableCents, quote.currency, minutes],
         );
         const row = result.rows[0];
+        row.booking_number = await assignBookingNumber(client, String(row.id));
         if (priced.coupon || priced.promotion) {
           await reserveOffers(client, priced, {
             userId,
@@ -334,6 +363,7 @@ export function bookingRoutes(
             amountCents: row.amount_cents,
             currency: row.currency,
             ...(customerEmail ? { customerEmail } : {}),
+            ...(row.booking_number ? { bookingNumber: String(row.booking_number) } : {}),
           },
         });
         await client.query('INSERT INTO outbox(event_id,topic,payload) VALUES($1,$2,$3)', [event.eventId, event.eventType, event]);
@@ -489,7 +519,71 @@ export function bookingRoutes(
     if (!staff && row.user_id !== auth.subject) {
       return res.status(403).json({ success: false, message: 'You can only view your own booking', code: 'BOOKING_FORBIDDEN' });
     }
-    return res.json({ success: true, data: row });
+    const [detailed] = await attachAddonLines(db, [row as Record<string, unknown>]);
+    return res.json({ success: true, data: detailed });
+  });
+  router.get('/bookings/:id/documents', requireAuth, async (req, res) => {
+    const auth = readAuthContext(req)!;
+    const found = await db.query('SELECT user_id FROM bookings WHERE id=$1', [req.params.id]);
+    const row = found.rows[0] as { user_id?: string } | undefined;
+    if (!row) return res.status(404).json({ success: false, message: 'Booking not found', code: 'BOOKING_NOT_FOUND' });
+    const staff = auth.roles.has('ADMIN') || auth.roles.has('STAFF');
+    if (!staff && row.user_id !== auth.subject) {
+      return res.status(403).json({ success: false, message: 'You can only view your own booking', code: 'BOOKING_FORBIDDEN' });
+    }
+    if (paymentServiceUrl) await syncBookingDocuments(db, paymentServiceUrl, String(req.params.id), documentSources).catch(() => undefined);
+    const documents = await db.query(
+      `SELECT * FROM booking_documents WHERE booking_id=$1 ORDER BY issued_at, sequence_no`,
+      [req.params.id],
+    );
+    return res.json({ success: true, data: documents.rows.map((item) => presentDocument(item as Record<string, unknown>)) });
+  });
+  router.get('/bookings/:id/documents/:documentNumber', requireAuth, async (req, res) => {
+    const auth = readAuthContext(req)!;
+    const rawNumber = String(req.params.documentNumber ?? '');
+    const pdf = rawNumber.endsWith('.pdf');
+    const documentNumber = pdf ? rawNumber.slice(0, -'.pdf'.length) : rawNumber;
+    const found = await db.query('SELECT * FROM bookings WHERE id=$1', [req.params.id]);
+    const row = found.rows[0] as Record<string, unknown> | undefined;
+    if (!row) return res.status(404).json({ success: false, message: 'Booking not found', code: 'BOOKING_NOT_FOUND' });
+    const staff = auth.roles.has('ADMIN') || auth.roles.has('STAFF');
+    if (!staff && row.user_id !== auth.subject) {
+      if (pdf) return res.status(404).json({ success: false, message: 'Receipt not found', code: 'DOCUMENT_NOT_FOUND' });
+      return res.status(403).json({ success: false, message: 'You can only view your own booking', code: 'BOOKING_FORBIDDEN' });
+    }
+    const documents = await db.query(
+      `SELECT * FROM booking_documents WHERE booking_id=$1 AND document_number=$2`,
+      [req.params.id, documentNumber],
+    );
+    const document = documents.rows[0] as Record<string, unknown> | undefined;
+    if (!document) return res.status(404).json({ success: false, message: 'Receipt not found', code: 'DOCUMENT_NOT_FOUND' });
+    if (pdf) {
+      try {
+        const snapshot = documentSources
+          ? await ensureDocumentSnapshot(db, documentSources, document)
+          : readStoredSnapshot(document.snapshot);
+        if (!snapshot) {
+          return res.status(503).json({ success: false, message: 'Receipt is not available', code: 'SNAPSHOT_UNAVAILABLE' });
+        }
+        const body = await renderReceiptPdf(presentDocument(document), snapshot);
+        const filename = `${documentNumber.replace(/[^A-Za-z0-9._-]+/g, '-')}.pdf`;
+        res.setHeader('Content-Type', 'application/pdf');
+        res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+        return res.send(body);
+      } catch (error) {
+        if (error instanceof SnapshotError) {
+          log('error', 'booking.document.pdf.failed', {
+            service: 'booking',
+            bookingId: String(req.params.id),
+            code: error.code,
+          });
+          return res.status(409).json({ success: false, message: 'Receipt is not available', code: error.code });
+        }
+        throw error;
+      }
+    }
+    const [detailed] = await attachAddonLines(db, [row]);
+    return res.json({ success: true, data: { document: presentDocument(document), booking: detailed } });
   });
   router.get('/party-slots', async (req, res) => {
     const venueId = z.string().uuid().safeParse(req.query.venueId);
@@ -773,6 +867,7 @@ export function bookingRoutes(
           ],
         );
         const row = inserted.rows[0] as Record<string, unknown>;
+        row.booking_number = await assignBookingNumber(client, String(row.id));
         await reserveOffers(client, offers, {
           userId: auth.subject,
           holdId: null,
@@ -1050,6 +1145,7 @@ export function bookingRoutes(
           ],
         );
         const row = inserted.rows[0] as Record<string, unknown>;
+        row.booking_number = await assignBookingNumber(client, String(row.id));
         await client.query('UPDATE party_holds SET booking_id=$2 WHERE id=$1', [id.data, row.id]);
         await attachHoldOffers(client, id.data, String(row.id), auth.subject);
         await client.query(
@@ -1112,6 +1208,9 @@ export function bookingRoutes(
       return;
     }
     await applyPaymentResult(db, id.data, body.status, body.customerEmail);
+    if (body.status === 'COMPLETED' && paymentServiceUrl) {
+      await syncBookingDocuments(db, paymentServiceUrl, id.data, documentSources).catch(() => undefined);
+    }
     res.json({ success: true, data: { id: id.data, status: body.status } });
   }
 
@@ -1132,6 +1231,35 @@ export function bookingRoutes(
     const staff = auth.roles.has('ADMIN') || auth.roles.has('STAFF');
     if (!staff && row.user_id !== auth.subject) {
       res.status(403).json({ success: false, message: 'You can only pay for your own booking', code: 'BOOKING_FORBIDDEN' });
+      return;
+    }
+    if (row.status === 'PAYMENT_FAILED') {
+      if (new Date(String(row.start_at)).getTime() <= Date.now()) {
+        res.status(409).json({ success: false, message: 'This booking time has already passed', code: 'VISIT_PASSED' });
+        return;
+      }
+      const reopened = await db.query(
+        `UPDATE bookings
+         SET status='PENDING_PAYMENT',
+             payment_status='PENDING',
+             payment_deadline_at = now() + make_interval(mins => $2::integer)
+         WHERE id=$1 AND status='PAYMENT_FAILED'
+         RETURNING id, payment_deadline_at`,
+        [id.data, minutes],
+      );
+      const next = reopened.rows[0] as { id: string; payment_deadline_at: Date | string } | undefined;
+      if (!next) {
+        res.status(409).json({ success: false, message: 'This payment cannot be tried again', code: 'PAYMENT_NOT_PENDING' });
+        return;
+      }
+      await recordStatus(db, {
+        bookingId: next.id,
+        fromStatus: 'PAYMENT_FAILED',
+        toStatus: 'PENDING_PAYMENT',
+        reason: 'PAYMENT_RETRY',
+        actorId: auth.subject,
+      });
+      res.json({ success: true, data: { id: next.id, paymentDeadlineAt: next.payment_deadline_at } });
       return;
     }
     if (row.payment_deadline_at) {

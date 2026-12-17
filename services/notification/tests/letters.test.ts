@@ -88,6 +88,18 @@ describe('cancellation mail', () => {
     expect(letter.text).not.toContain('2026-12-18T05:30');
   });
 
+  it('prints the booking number and credit note when they exist', () => {
+    const letter = cancellationAcceptedLetter({
+      ...visit,
+      refundCents: 912330,
+      bookingNumber: '2026-27/001',
+      creditNoteNumber: '2026-27/001/CN01',
+    });
+    expect(letter.text).toContain('2026-27/001');
+    expect(letter.text).toContain('Credit note: 2026-27/001/CN01');
+    expect(letter.text).not.toContain(visit.bookingId);
+  });
+
   it('confirms a request without cancelling the visit', () => {
     const letter = cancellationRequestedLetter(visit);
     expect(letter.subject).toMatch(/request/i);

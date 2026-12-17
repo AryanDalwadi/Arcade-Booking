@@ -61,9 +61,9 @@ export function quoteCancellation(input: {
     return { closed: false, feeCents: net, refundCents: 0 };
   }
   const percent = Math.min(100, Math.max(0, Math.floor(input.feePercent)));
-  const feeOnCaptured = Math.floor((captured * percent) / 100);
-  const refundCents = Math.max(0, captured - feeOnCaptured - pending);
-  return { closed: false, feeCents: net - refundCents, refundCents };
+  const feeCents = Math.floor((net * percent) / 100);
+  const refundCents = Math.max(0, net - feeCents);
+  return { closed: false, feeCents, refundCents };
 }
 
 export function overrideAllowed(staff: boolean, overrideCents: number | undefined, netCents: number): string | null {

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { RecordingMailer } from '../src/adapters/mail';
-import { handleEvent } from '../src/application/context';
+import { deliveryQuerySchema, handleEvent } from '../src/application/context';
 import { Postgres } from '../src/adapters/postgres';
 
 const event = {
@@ -39,5 +39,24 @@ describe('notification delivery', () => {
     expect(mailer.sent).toHaveLength(1);
     expect(mailer.sent[0]?.to).toBe('player@example.com');
     expect(mailer.sent[0]?.subject).toMatch(/confirmed/i);
+  });
+
+  it('reads the email, status, and date filters for the delivery list', () => {
+    expect(deliveryQuerySchema.parse({
+      email: ' player@example.com ',
+      status: 'SENT',
+      from: '2026-12-01',
+      to: '2026-12-15',
+      page: '2',
+      pageSize: '10',
+    })).toEqual({
+      email: 'player@example.com',
+      status: 'SENT',
+      from: '2026-12-01',
+      to: '2026-12-15',
+      page: 2,
+      pageSize: 10,
+    });
+    expect(deliveryQuerySchema.safeParse({ from: '2026-12-20', to: '2026-12-01' }).success).toBe(false);
   });
 });

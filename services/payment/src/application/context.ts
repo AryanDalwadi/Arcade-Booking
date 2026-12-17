@@ -31,6 +31,7 @@ type PaymentRow = {
   provider: 'SIMULATED' | 'RAZORPAY';
   provider_reference: string;
   razorpay_order_id: string | null;
+  razorpay_payment_id?: string | null;
   purpose?: string | null;
   reschedule_start_at?: Date | string | null;
   created_at?: Date | string | null;
@@ -62,6 +63,8 @@ function publicPayment(row: PaymentRow) {
     idempotencyKey: row.idempotency_key,
     status: row.status,
     provider: row.provider,
+    providerReference: row.provider_reference || null,
+    razorpayPaymentId: row.razorpay_payment_id ?? null,
     purpose: row.purpose ?? 'BOOKING',
     createdAt: row.created_at ? new Date(row.created_at).toISOString() : null,
   };
@@ -72,6 +75,7 @@ type MailVisit = {
   durationMinutes?: number;
   packageCode?: string;
   guestCount?: number;
+  bookingNumber?: string;
 };
 
 async function loadMailVisit(options: PaymentRouteOptions, bookingId: string): Promise<MailVisit | undefined> {
@@ -90,11 +94,13 @@ async function loadMailVisit(options: PaymentRouteOptions, bookingId: string): P
     const duration = Number(row.durationMinutes ?? row.duration_minutes);
     const pack = row.packageCode ?? row.package_code;
     const guests = row.guestCount ?? row.guest_count;
+    const bookingNumber = row.bookingNumber ?? row.booking_number;
     return {
       ...(startAt && !Number.isNaN(Date.parse(startAt)) ? { startAt } : {}),
       ...(Number.isInteger(duration) && duration > 0 && duration <= 480 ? { durationMinutes: duration } : {}),
       ...(typeof pack === 'string' && pack ? { packageCode: pack } : {}),
       ...(guests != null && Number.isInteger(Number(guests)) ? { guestCount: Number(guests) } : {}),
+      ...(typeof bookingNumber === 'string' && bookingNumber.length >= 6 ? { bookingNumber } : {}),
     };
   } catch {
     return undefined;
@@ -121,6 +127,7 @@ async function writePaymentEvent(client: PoolClient, row: PaymentRow, status: 'C
       ...(visit?.durationMinutes ? { durationMinutes: visit.durationMinutes } : {}),
       ...(visit?.packageCode ? { packageCode: visit.packageCode } : {}),
       ...(visit?.guestCount != null ? { guestCount: visit.guestCount } : {}),
+      ...(visit?.bookingNumber ? { bookingNumber: visit.bookingNumber } : {}),
     },
   };
   const event = status === 'COMPLETED'
@@ -246,6 +253,9 @@ async function settleBooking(
       body: JSON.stringify({ startAt: new Date(payment.reschedule_start_at).toISOString(), status }),
     }).catch(() => null);
     if (status === 'COMPLETED' && response && !response.ok) {
+      const failure = await response.json().catch(() => null) as { code?: string } | null;
+      const notApplied = failure?.code === 'HOLD_EXPIRED' || failure?.code === 'RESCHEDULE_CHANGED' || failure?.code === 'SLOT_UNAVAILABLE';
+      if (!notApplied) return;
       const original = await paymentForBooking(db, payment.booking_id);
       if (original) await recordRefund(db, original, Number(payment.amount_cents), `RESCHEDULE_UNAPPLIED:${payment.id}`).catch(() => undefined);
     }
@@ -501,6 +511,16 @@ export function paymentRoutes(db: Postgres, options: PaymentRouteOptions): Route
         }),
       });
     }
+    if (payment.status === 'FAILED' && payment.purpose !== 'RESCHEDULE') {
+      const reopened = await db.query<PaymentRow>(
+        `UPDATE payments
+         SET status='PENDING', razorpay_order_id=NULL, provider_reference='pending'
+         WHERE id=$1 AND status='FAILED'
+         RETURNING *`,
+        [payment.id],
+      );
+      if (reopened.rows[0]) payment = reopened.rows[0];
+    }
     if (payment.status !== 'PENDING') {
       return res.status(409).json({
         success: false,
@@ -647,7 +667,7 @@ export function paymentRoutes(db: Postgres, options: PaymentRouteOptions): Route
   });
   router.get('/refunds/by-booking/:bookingId', requireAnyRole('ADMIN', 'STAFF'), async (req, res) => {
     const rows = await db.query(
-      `SELECT id, amount_cents, currency, status, reason, created_at
+      `SELECT id, payment_id, amount_cents, currency, status, reason, created_at
        FROM refunds WHERE booking_id=$1 ORDER BY created_at`,
       [req.params.bookingId],
     );
@@ -655,6 +675,7 @@ export function paymentRoutes(db: Postgres, options: PaymentRouteOptions): Route
       success: true,
       data: (rows.rows as Array<Record<string, unknown>>).map((row) => ({
         id: String(row.id),
+        paymentId: String(row.payment_id),
         amountCents: Number(row.amount_cents),
         currency: String(row.currency).trim(),
         status: String(row.status),

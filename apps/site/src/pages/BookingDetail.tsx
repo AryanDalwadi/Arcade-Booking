@@ -90,7 +90,7 @@ export function BookingDetail(props: { booking: BookingBill; token: string; view
       {error && <p className="text-danger">{error}</p>}
       <section>
         <p className="font-semibold">This visit</p>
-        <dl className="mt-2 space-y-1">
+        <dl className="mt-2 overflow-hidden rounded-2xl border border-line">
           <Row label="When" value={`${new Date(booking.startAt).toLocaleString()} · ${booking.durationMinutes} min`} />
           {booking.packageCode && <Row label="Package" value={`${booking.packageCode}${booking.guestCount ? `, ${booking.guestCount} guests` : ''}`} money={money(booking.packageCents)} />}
           {booking.addons.map((line) => (
@@ -155,9 +155,10 @@ function ChangeCard(props: { change: Change; money: (cents: number) => string })
 
 function Row(props: { label: string; value: string; money?: string }) {
   return (
-    <div className="flex justify-between gap-3">
-      <dt>{props.label}{props.value ? ` · ${props.value}` : ''}</dt>
-      {props.money && <dd>{props.money}</dd>}
+    <div className="grid grid-cols-[7rem_1fr_auto] gap-3 border-t border-line px-3 py-2 first:border-t-0">
+      <dt className="text-muted">{props.label}</dt>
+      <dd>{props.value}</dd>
+      <dd className="text-right">{props.money ?? ''}</dd>
     </div>
   );
 }

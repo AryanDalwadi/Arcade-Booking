@@ -99,12 +99,12 @@ function visitLines(visit: VisitFacts, whenLabel = 'When'): string[] {
   return lines;
 }
 
-export function receivedLetter(input: { id: string; startAt: string; durationMinutes: number; amountCents: number; currency: string }): Letter {
+export function receivedLetter(input: { id: string; startAt: string; durationMinutes: number; amountCents: number; currency: string; bookingNumber?: string }): Letter {
   return render(
     'Your Arcade booking is waiting for payment',
     `We have received your booking for ${rupees(input.amountCents, input.currency)}. Complete payment to confirm the visit.`,
     [{ title: 'Visit', lines: visitLines({ startAt: input.startAt, durationMinutes: input.durationMinutes }) }],
-    input.id,
+    input.bookingNumber || input.id,
   );
 }
 
@@ -117,6 +117,7 @@ export function confirmedLetter(input: {
   durationMinutes?: number;
   packageCode?: string | null;
   guestCount?: number | null;
+  bookingNumber?: string;
 }): Letter {
   const extra = input.purpose === 'RESCHEDULE';
   return render(
@@ -133,7 +134,7 @@ export function confirmedLetter(input: {
         guestCount: input.guestCount,
       }),
     }],
-    input.bookingId,
+    input.bookingNumber || input.bookingId,
   );
 }
 
@@ -198,12 +199,12 @@ export function tierLetter(input: {
   );
 }
 
-export function failedLetter(input: { bookingId: string; amountCents: number; currency: string }): Letter {
+export function failedLetter(input: { bookingId: string; amountCents: number; currency: string; bookingNumber?: string }): Letter {
   return render(
     'Your Arcade payment did not go through',
     `The payment of ${rupees(input.amountCents, input.currency)} did not go through. You can try again from My bookings.`,
     [],
-    input.bookingId,
+    input.bookingNumber || input.bookingId,
   );
 }
 
@@ -225,6 +226,7 @@ export function rescheduledLetter(input: {
   toAddons?: MailAddon[];
   couponCode?: string | null;
   promotionName?: string | null;
+  bookingNumber?: string;
 }): Letter {
   const zone = input.timeZone || ZONE;
   const unchanged = sameInstant(input.fromStartAt, input.toStartAt);
@@ -267,11 +269,13 @@ export function rescheduledLetter(input: {
     { title: 'Your booking', lines: booked },
     { title: 'What changed', lines: changes },
     { title: 'Price', lines: price },
-  ], input.bookingId);
+  ], input.bookingNumber || input.bookingId);
 }
 
 export type CancellationLetter = VisitFacts & {
   bookingId: string;
+  bookingNumber?: string;
+  creditNoteNumber?: string;
   reason: string;
   note?: string;
   refundCents?: number;
@@ -287,13 +291,14 @@ export function cancellationRequestedLetter(input: CancellationLetter): Letter {
     'We received your Arcade cancellation request',
     'We received your cancellation request. The visit stays booked until it is approved.',
     [{ title: 'Your booking', lines: cancellationLines(input) }],
-    input.bookingId,
+    input.bookingNumber || input.bookingId,
   );
 }
 
 export function cancellationAcceptedLetter(input: CancellationLetter): Letter {
   const refund = input.refundCents && input.refundCents > 0
     ? [
+      ...(input.creditNoteNumber ? [`Credit note: ${input.creditNoteNumber}`] : []),
       `Refund pending: ${rupees(input.refundCents, input.currency)}`,
       'This amount is owed. It has not been sent back yet.',
     ]
@@ -302,7 +307,7 @@ export function cancellationAcceptedLetter(input: CancellationLetter): Letter {
     'Your Arcade cancellation is accepted',
     'Your cancellation is accepted.',
     [{ title: 'Your booking', lines: cancellationLines(input, refund) }],
-    input.bookingId,
+    input.bookingNumber || input.bookingId,
   );
 }
 
@@ -311,6 +316,6 @@ export function cancellationRejectedLetter(input: CancellationLetter): Letter {
     'Your Arcade cancellation request was not accepted',
     'Your cancellation request was not accepted. The visit is still booked.',
     [{ title: 'Your booking', lines: cancellationLines(input) }],
-    input.bookingId,
+    input.bookingNumber || input.bookingId,
   );
 }

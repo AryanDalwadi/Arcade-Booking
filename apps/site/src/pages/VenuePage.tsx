@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import type { PartyRoom, Venue, VenueHour } from '@arcade/contracts';
 import { api } from '../api';
+import { PublicReviews } from './PublicReviews';
 
 const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
@@ -43,6 +44,7 @@ export function VenuePage() {
         <p className="mt-4">{venue.mall}<br />{venue.address}</p>
         <p className="mt-3 text-sm text-muted">{venue.phone} · {venue.email}</p>
         <Link to={`/book?venue=${venue.id}`} className="mt-6 inline-block rounded-full bg-mint px-5 py-3 font-semibold text-mint-ink">Book this venue</Link>
+        <PublicReviews venueId={venue.id} />
       </div>
       <aside className="space-y-4">
         <section className="rounded-3xl border border-line bg-panel p-5">

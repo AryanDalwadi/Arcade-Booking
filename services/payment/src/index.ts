@@ -46,31 +46,34 @@ async function relayOutbox() {
 }
 
 async function connectDependencies() {
-  try {
-    await kafka.connectProducer();
-    await kafka.consume(['arcade.inventory.reserved.v1'], (event) => handleInventoryReserved(db, event));
-    await redis.connect();
-    dependencyReady = true;
-    relayTimer = setInterval(() => void relayOutbox().catch((error) => log('error', 'outbox.relay.failed', {
-      service: 'payment',
-      error: error instanceof Error ? error.message : String(error),
-    })), 1_000);
-    expireTimer = setInterval(() => {
-      void expirePendingPayments(db, env.RESERVATION_HOLD_SECONDS, paymentOptions).catch((error) => log('error', 'payment.hold.expire.failed', {
+  while (acceptingTraffic && !dependencyReady) {
+    try {
+      await kafka.connectProducer();
+      await kafka.consume(['arcade.inventory.reserved.v1'], (event) => handleInventoryReserved(db, event));
+      await redis.connect();
+      dependencyReady = true;
+      relayTimer = setInterval(() => void relayOutbox().catch((error) => log('error', 'outbox.relay.failed', {
         service: 'payment',
         error: error instanceof Error ? error.message : String(error),
-      }));
-      void reconcileCapturedPayments(db, paymentOptions).catch((error) => log('error', 'payment.capture.reconcile.failed', {
+      })), 1_000);
+      expireTimer = setInterval(() => {
+        void expirePendingPayments(db, env.RESERVATION_HOLD_SECONDS, paymentOptions).catch((error) => log('error', 'payment.hold.expire.failed', {
+          service: 'payment',
+          error: error instanceof Error ? error.message : String(error),
+        }));
+        void reconcileCapturedPayments(db, paymentOptions).catch((error) => log('error', 'payment.capture.reconcile.failed', {
+          service: 'payment',
+          error: error instanceof Error ? error.message : String(error),
+        }));
+      }, 5_000);
+    } catch (error) {
+      dependencyReady = false;
+      log('error', 'dependency.startup.failed', {
         service: 'payment',
         error: error instanceof Error ? error.message : String(error),
-      }));
-    }, 5_000);
-  } catch (error) {
-    dependencyReady = false;
-    log('error', 'dependency.startup.failed', {
-      service: 'payment',
-      error: error instanceof Error ? error.message : String(error),
-    });
+      });
+      await new Promise((resolve) => setTimeout(resolve, 2_000));
+    }
   }
 }
 

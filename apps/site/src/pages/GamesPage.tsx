@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import type { CatalogMachine } from '@arcade/contracts';
 import { api } from '../api';
 import { formatMoney } from '../money';
+import { PublicReviews } from './PublicReviews';
 
 export function GamesPage() {
   const [machines, setMachines] = useState<CatalogMachine[] | null>(null);
@@ -27,6 +28,7 @@ export function GamesPage() {
             <p className="mt-2 text-mint">
               {machine.pricePerHourCents == null ? 'Price on request' : `${formatMoney(machine.pricePerHourCents, machine.currency ?? 'INR')} / hour`}
             </p>
+            <PublicReviews machineId={machine.id} />
             <Link to={`/book?machine=${machine.id}`} className="mt-4 inline-block text-sm text-ink underline">Book this machine</Link>
           </article>
         ))}

@@ -78,6 +78,52 @@ describe('protected routing and sessions', () => {
     expect(screen.queryByRole('link', { name: /Users/i })).not.toBeInTheDocument();
   });
 
+  it('lets an administrator open a receipt under the bookings menu', async () => {
+    const admin = { ...sessionUser, roles: ['ADMIN'] };
+    const bookingId = '30000000-0000-4000-8000-000000000001';
+    localStorage.setItem(AUTH_TOKEN_KEY, 'admin-token');
+    localStorage.setItem(AUTH_USER_KEY, JSON.stringify(admin));
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/api/identity/menus/access')) {
+        return jsonResponse({ success: true, data: adminMenuAccess() });
+      }
+      if (url.includes('/documents/')) {
+        return jsonResponse({
+          success: true,
+          data: {
+            document: {
+              documentNumber: '2026-27/005/BILL01',
+              kind: 'BILL',
+              amountCents: 1015700,
+              currency: 'INR',
+              issuedAt: '2026-12-16T09:26:00.000Z',
+              paymentId: null,
+            },
+            booking: {
+              id: bookingId,
+              booking_number: '2026-27/005',
+              start_at: '2026-12-20T10:00:00.000Z',
+              duration_minutes: 90,
+              amount_cents: 1015700,
+              package_cents: 1015700,
+              package_code: 'CLASSIC',
+              guest_count: 8,
+              currency: 'INR',
+              addons: [],
+            },
+          },
+        });
+      }
+      return jsonResponse({ success: true, data: [] });
+    }));
+    renderApp(`/admin/bookings/${bookingId}/receipts/${encodeURIComponent('2026-27/005/BILL01')}`);
+    expect(await screen.findByRole('heading', { name: 'Receipt' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Back' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Download PDF' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: /not available for your role/i })).not.toBeInTheDocument();
+  });
+
   it('lets an administrator enter the admin portal', async () => {
     const admin = { ...sessionUser, roles: ['CUSTOMER', 'ADMIN'] };
     localStorage.setItem(AUTH_TOKEN_KEY, 'admin-token');

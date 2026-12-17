@@ -151,6 +151,14 @@ export function identityRoutes(db: Postgres, env: Env): Router {
     );
     res.json({ success: true, data: result.rows.map(publicUser) });
   });
+  router.get('/users/:id', requireAnyRole('ADMIN', 'STAFF'), async (req, res) => {
+    const { id } = userIdParamSchema.parse(req.params);
+    const user = await loadUserById(db, id);
+    if (!user) {
+      return res.status(404).json({ success: false, message: 'User was not found', code: 'USER_NOT_FOUND' });
+    }
+    return res.json({ success: true, data: publicUser(user) });
+  });
   router.post('/users', requireAnyRole('ADMIN'), async (req, res) => {
     const input = createUserAdminSchema.parse(req.body);
     const passwordHash = await bcrypt.hash(input.password, 12);

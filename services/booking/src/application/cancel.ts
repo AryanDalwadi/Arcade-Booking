@@ -25,6 +25,8 @@ import {
   quoteCancellation,
   releasesRedeemedOffer,
 } from '../domain/cancel';
+import { issueDocument } from './documents';
+import type { DocumentSources } from './receiptSnapshot';
 import { releaseOfferUses } from './offers';
 
 type Deps = {
@@ -33,6 +35,7 @@ type Deps = {
   parties?: PartyCatalog;
   loyalty?: LoyaltyClient;
   paymentServiceUrl?: string;
+  documentSources?: DocumentSources;
 };
 
 type BookingRow = {
@@ -47,6 +50,7 @@ type BookingRow = {
   guest_count: number | null;
   currency: string;
   loyalty_redemption_id: string | null;
+  booking_number?: string | null;
 };
 
 type RequestRow = {
@@ -287,14 +291,32 @@ async function applyCancellation(deps: Deps, booking: BookingRow, input: {
       await releaseOfferUses(sqlOf(client), { bookingId: booking.id, fromStatus: 'REDEEMED' });
     }
     await publishCancelled(client, current);
-    await publishNotice(client, 'accepted', current, input.reasonCode, input.note, input.email, input.refundCents, input.currency);
-    return row;
+    if (input.refundCents <= 0) {
+      await publishNotice(client, 'accepted', current, input.reasonCode, input.note, input.email, input.refundCents, input.currency);
+    }
+    return { row, booking: current };
   });
   await releaseMachine(deps, booking.id);
   if (!input.paid && booking.loyalty_redemption_id && deps.loyalty) {
     await deps.loyalty.release(booking.loyalty_redemption_id).catch(() => undefined);
   }
-  return finishRefund(deps, saved, input.refundCents, input.captured);
+  const finished = await finishRefund(deps, saved.row, input.refundCents, input.captured);
+  if (input.refundCents > 0) {
+    await deps.db.transaction(async (client) => {
+      await publishNotice(
+        client,
+        'accepted',
+        saved.booking,
+        input.reasonCode,
+        input.note,
+        input.email,
+        input.refundCents,
+        input.currency,
+        finished.creditNoteNumber,
+      );
+    });
+  }
+  return finished;
 }
 
 async function insertRequest(deps: Deps, booking: BookingRow, input: {
@@ -376,7 +398,7 @@ async function replay(deps: Deps, booking: BookingRow) {
   }
   if (Number(existing.refund_cents) > 0 && !existing.refund_id && deps.paymentServiceUrl) {
     const cash = await loadCash(deps, booking).catch(() => null);
-    if (cash) await settleRefund(deps, booking.id, existing.id, Number(existing.refund_cents), cash.captured);
+    if (cash) await settleRefund(deps, booking.id, existing.id, Number(existing.refund_cents), cash.captured, cash.currency);
     const fresh = await findOne(deps.db, booking.id, existing.id);
     if (fresh) return present(fresh);
   }
@@ -385,15 +407,15 @@ async function replay(deps: Deps, booking: BookingRow) {
 
 async function finishRefund(deps: Deps, row: RequestRow, refundCents: number, captured: number) {
   const view = present(row);
-  if (refundCents <= 0) return view;
-  const refundId = await settleRefund(deps, row.booking_id, row.id, refundCents, captured);
-  if (!refundId) {
-    return { ...view, message: 'Cancellation accepted. The refund could not be recorded yet.' };
+  if (refundCents <= 0) return { ...view, creditNoteNumber: null as string | null };
+  const settled = await settleRefund(deps, row.booking_id, row.id, refundCents, captured, String(row.currency).trim());
+  if (!settled) {
+    return { ...view, creditNoteNumber: null, message: 'Cancellation accepted. The refund could not be recorded yet.' };
   }
-  return { ...view, refundId, message: cancellationMessage('APPLIED', refundCents) };
+  return { ...view, refundId: settled.refundId, creditNoteNumber: settled.creditNoteNumber, message: cancellationMessage('APPLIED', refundCents) };
 }
 
-async function settleRefund(deps: Deps, bookingId: string, requestId: string, refundCents: number, captured: number) {
+async function settleRefund(deps: Deps, bookingId: string, requestId: string, refundCents: number, captured: number, currency = 'INR') {
   if (!deps.paymentServiceUrl || refundCents <= 0) return null;
   try {
     const response = await fetch(new URL('/v1/refunds', deps.paymentServiceUrl), {
@@ -414,7 +436,15 @@ async function settleRefund(deps: Deps, bookingId: string, requestId: string, re
       `UPDATE booking_cancellations SET refund_id=$2 WHERE id=$1 AND refund_id IS NULL`,
       [requestId, refundId],
     );
-    return refundId;
+    const creditNoteNumber = await issueDocument(deps.db, {
+      bookingId,
+      kind: 'CREDIT_NOTE',
+      refundId,
+      amountCents: refundCents,
+      currency,
+      refundReason: `CANCELLATION:${requestId}`,
+    }, deps.documentSources).catch(() => null);
+    return { refundId, creditNoteNumber };
   } catch {
     return null;
   }
@@ -501,7 +531,7 @@ function customerEmail(
 }
 
 const bookingColumns = `id, user_id, machine_id, status, payment_status, start_at, duration_minutes,
-  package_code, guest_count, currency, loyalty_redemption_id`;
+  package_code, guest_count, currency, loyalty_redemption_id, booking_number`;
 
 async function loadBooking(deps: Deps, req: Request, auth = actor(req)) {
   const id = z.uuid().safeParse(req.params.id);
@@ -627,6 +657,7 @@ async function publishNotice(
   email: string | undefined,
   refundCents: number,
   currency: string,
+  creditNoteNumber?: string | null,
 ) {
   const eventType = kind === 'requested'
     ? eventTypes.bookingCancellationRequested
@@ -661,6 +692,8 @@ async function publishNotice(
       ...(guests != null && Number.isInteger(guests) && guests >= 0 ? { guestCount: guests } : {}),
       refundCents,
       ...(money.length === 3 ? { currency: money } : {}),
+      ...(booking.booking_number ? { bookingNumber: booking.booking_number } : {}),
+      ...(creditNoteNumber ? { creditNoteNumber } : {}),
     },
   });
   await client.query('INSERT INTO outbox(event_id,topic,payload) VALUES($1,$2,$3)', [event.eventId, event.eventType, event]);

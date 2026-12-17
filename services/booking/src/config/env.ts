@@ -7,6 +7,7 @@ const schema = z.object({
   PORT: z.coerce.number().int().positive().default(4003),
   DATABASE_URL: z.string().min(1).default('postgres://postgres:postgres@localhost:5432/arcade_booking'),
   CATALOG_SERVICE_URL: z.string().url().default('http://localhost:4002'),
+  IDENTITY_SERVICE_URL: z.string().url().default('http://localhost:4001'),
   INVENTORY_SERVICE_URL: z.string().url().default('http://localhost:4005'),
   LOYALTY_SERVICE_URL: z.string().url().default('http://localhost:4108'),
   PAYMENT_SERVICE_URL: z.string().url().default('http://localhost:4104'),

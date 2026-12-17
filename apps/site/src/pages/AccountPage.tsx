@@ -5,7 +5,7 @@ import { useAuth } from '../auth';
 import { formatMoney } from '../money';
 import { ListPager, useListPage } from '../Pager';
 import { payForBooking } from '../pay';
-import { BookingDetail, type BookingBill } from './BookingDetail';
+import { type BookingBill } from './BookingDetail';
 import { RescheduleForm } from './RescheduleForm';
 
 function canReschedule(row: BookingRow, staff: boolean, cutoffHours: number) {
@@ -38,6 +38,7 @@ type BookingRow = BookingBill & {
   paymentStatus?: string;
   cancellationStatus?: string | null;
   cancellationReason?: string | null;
+  bookingNumber?: string | null;
   addons: Array<BookingBill['addons'][number] & { addonId: string; lineKey: string }>;
 };
 
@@ -47,7 +48,10 @@ export function AccountPage() {
   const [error, setError] = useState('');
   const [paying, setPaying] = useState('');
   const [moving, setMoving] = useState('');
-  const [open, setOpen] = useState('');
+  const [kind, setKind] = useState<'all' | 'party' | 'machine'>('all');
+  const [statusFilter, setStatusFilter] = useState('');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
   const [cutoffHours, setCutoffHours] = useState(24);
   const [cancelCutoff, setCancelCutoff] = useState(24);
   const [cancelling, setCancelling] = useState('');
@@ -56,6 +60,7 @@ export function AccountPage() {
   const [refundRupees, setRefundRupees] = useState('');
   const [savingCancel, setSavingCancel] = useState(false);
   const [notice, setNotice] = useState('');
+  const [reviews, setReviews] = useState<Map<string, number>>(new Map());
   const staff = Boolean(user?.roles.includes('ADMIN') || user?.roles.includes('STAFF'));
 
   useEffect(() => {
@@ -75,6 +80,13 @@ export function AccountPage() {
   }
 
   useEffect(load, [token]);
+
+  useEffect(() => {
+    if (!token) return;
+    api<Array<{ bookingId: string; rating: number }>>('/api/booking/reviews/mine', {}, token)
+      .then((items) => setReviews(new Map(items.map((item) => [item.bookingId, item.rating]))))
+      .catch(() => setReviews(new Map()));
+  }, [token, rows]);
 
   async function pay(id: string) {
     if (!token) return;
@@ -141,8 +153,16 @@ export function AccountPage() {
     }
   }
 
-  const list = rows ?? [];
-  const paging = useListPage(list.length, '');
+  const list = (rows ?? []).filter((row) => {
+    if (kind === 'party' && !row.venueId) return false;
+    if (kind === 'machine' && !row.machineId) return false;
+    if (statusFilter && row.status !== statusFilter) return false;
+    const start = Date.parse(row.startAt);
+    if (fromDate && Number.isFinite(start) && start < dayStart(fromDate)) return false;
+    if (toDate && Number.isFinite(start) && start > dayEnd(toDate)) return false;
+    return true;
+  });
+  const paging = useListPage(list.length, `${kind}|${statusFilter}|${fromDate}|${toDate}`);
   const visible = list.slice(paging.start, paging.start + paging.pageSize);
 
   return (
@@ -154,55 +174,124 @@ export function AccountPage() {
       {error && <p className="mt-4 text-danger">{error}</p>}
       {notice && <p className="mt-4 text-mint">{notice}</p>}
       {rows && rows.length === 0 && <p className="mt-6">No bookings yet. <Link to="/book" className="text-mint">Book a machine or a party</Link>.</p>}
+      {rows && rows.length > 0 && (
+        <div className="mt-6 flex flex-wrap items-end gap-3">
+          <div className="flex gap-2">
+            {(['all', 'party', 'machine'] as const).map((value) => (
+              <button key={value} type="button" onClick={() => setKind(value)} className={`rounded-full border px-4 py-2 text-sm ${kind === value ? 'border-mint bg-mint text-mint-ink' : 'border-line'}`}>
+                {value === 'all' ? 'All' : value === 'party' ? 'Parties' : 'Machines'}
+              </button>
+            ))}
+          </div>
+          <label className="text-sm">
+            Status
+            <select className="ml-2 rounded-2xl border border-line bg-transparent px-3 py-2" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
+              <option value="">All statuses</option>
+              {['PENDING_PAYMENT', 'PAYMENT_FAILED', 'CONFIRMED', 'CANCELLED', 'EXPIRED', 'COMPLETED'].map((value) => (
+                <option key={value} value={value}>{value.replaceAll('_', ' ')}</option>
+              ))}
+            </select>
+          </label>
+          <label className="text-sm">
+            From
+            <input className="ml-2 rounded-2xl border border-line bg-transparent px-3 py-2" type="date" value={fromDate} onChange={(event) => setFromDate(event.target.value)} />
+          </label>
+          <label className="text-sm">
+            To
+            <input className="ml-2 rounded-2xl border border-line bg-transparent px-3 py-2" type="date" value={toDate} onChange={(event) => setToDate(event.target.value)} />
+          </label>
+        </div>
+      )}
+      {rows && rows.length > 0 && list.length === 0 && <p className="mt-6">No bookings match these filters.</p>}
       <ul className="mt-6 space-y-3">
         {visible.map((row) => (
-          <li key={row.id} className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-line bg-panel p-5">
-            <div>
-              <p className="font-display text-xl">{row.packageCode ? `${row.packageCode} party` : 'Machine booking'}</p>
-              <p className="text-sm text-muted">
-                {new Date(row.startAt).toLocaleString()} · {row.durationMinutes} min
-                {row.guestCount ? ` · ${row.guestCount} guests` : ''}
-              </p>
-              {row.addons.length > 0 && (
-                <p className="mt-1 text-sm text-muted">{row.addons.map((line) => `${line.name} × ${line.quantity}`).join(', ')}</p>
-              )}
-              <p className="mt-1 text-sm">{formatMoney(row.amountCents, row.currency)} · {label(row)}</p>
-              {row.cancellationStatus === 'REQUESTED' && (
-                <p className="mt-1 text-sm text-mint">Cancellation requested{row.cancellationReason ? ` · ${row.cancellationReason}` : ''}</p>
-              )}
-              {row.cancellationStatus === 'REJECTED' && (
-                <p className="mt-1 text-sm">Cancellation rejected. This visit stays booked.</p>
-              )}
+          <li key={row.id} className="rounded-3xl border border-line bg-panel p-5">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="font-display text-xl">{row.bookingNumber || (row.packageCode ? `${row.packageCode} party` : 'Machine booking')}</p>
+                {row.bookingNumber && <p className="text-sm text-muted">{row.packageCode ? `${row.packageCode} party` : 'Machine booking'}</p>}
+              </div>
+              <p className="rounded-full border border-line px-3 py-1 text-xs uppercase tracking-wide">{row.status.replaceAll('_', ' ')}</p>
             </div>
-            <div className="flex flex-col items-end gap-2">
-              {row.status === 'PENDING_PAYMENT' && (
-                <button type="button" disabled={paying === row.id} onClick={() => pay(row.id)} className="rounded-full bg-mint px-4 py-2 font-semibold text-mint-ink">
-                  {paying === row.id ? 'Paying…' : 'Pay now'}
-                </button>
-              )}
-              {canCancel(row, staff, cancelCutoff) && token && (
-                <button type="button" onClick={() => void startCancel(row.id)} className="rounded-full border border-line px-4 py-2 text-sm">
-                  Cancel
-                </button>
-              )}
-              {canReschedule(row, staff, cutoffHours) && token && (
-                <button type="button" onClick={() => setMoving(moving === row.id ? '' : row.id)} className="rounded-full border border-line px-4 py-2 text-sm">
-                  Reschedule
-                </button>
-              )}
-              {token && (
-                <button type="button" onClick={() => setOpen(open === row.id ? '' : row.id)} className="rounded-full border border-line px-4 py-2 text-sm">
-                  {open === row.id ? 'Hide details' : 'Details'}
-                </button>
-              )}
-            </div>
-            {open === row.id && token && user && (
-              <div className="basis-full">
-                <BookingDetail booking={row} token={token} viewerId={user.id} />
+            <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-3">
+              <div>
+                <dt className="text-xs uppercase tracking-wide text-muted">Visit</dt>
+                <dd className="mt-1">
+                  {new Date(row.startAt).toLocaleString()} · {row.durationMinutes} min
+                  {row.guestCount ? ` · ${row.guestCount} guests` : ''}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs uppercase tracking-wide text-muted">Amount</dt>
+                <dd className="mt-1">{formatMoney(row.amountCents, row.currency)}</dd>
+              </div>
+              <div>
+                <dt className="text-xs uppercase tracking-wide text-muted">Payment</dt>
+                <dd className="mt-1">{row.paymentStatus ? row.paymentStatus.replaceAll('_', ' ') : 'Not recorded'}</dd>
+              </div>
+            </dl>
+            {row.addons.length > 0 && (
+              <div className="mt-4">
+                <p className="text-xs uppercase tracking-wide text-muted">Add-ons</p>
+                <ul className="mt-2 divide-y divide-line rounded-2xl border border-line">
+                  {row.addons.map((line, index) => (
+                    <li key={`${line.name}-${line.quantity}-${index}`} className="flex items-center justify-between gap-3 px-3 py-2 text-sm">
+                      <span>{line.name}</span>
+                      <span className="text-muted">× {line.quantity}</span>
+                    </li>
+                  ))}
+                </ul>
               </div>
             )}
+            {row.cancellationStatus === 'REQUESTED' && (
+              <p className="mt-3 text-sm text-mint">Cancellation requested{row.cancellationReason ? ` · ${row.cancellationReason}` : ''}</p>
+            )}
+            {row.cancellationStatus === 'REJECTED' && (
+              <p className="mt-3 text-sm">Cancellation rejected. This visit stays booked.</p>
+            )}
+            {reviews.has(row.id) && (
+              <p className="mt-3 text-sm text-mint">
+                Review submitted
+                <span className="ml-2 tracking-wide text-warn" aria-label={`${reviews.get(row.id)} out of 5`}>
+                  {'★'.repeat(reviews.get(row.id) ?? 0)}{'☆'.repeat(5 - (reviews.get(row.id) ?? 0))}
+                </span>
+              </p>
+            )}
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-4">
+              <div className="flex flex-wrap gap-2">
+                {token && (
+                  <Link to={`/account/bookings/${row.id}`} className="rounded-full border border-line px-4 py-2 text-sm">Details</Link>
+                )}
+                {token && row.paymentStatus === 'COMPLETED' && (
+                  <Link to={`/account/bookings/${row.id}#receipts`} className="rounded-full border border-mint px-4 py-2 text-sm font-semibold text-mint">Invoice</Link>
+                )}
+                {token && row.status === 'COMPLETED' && !reviews.has(row.id) && (
+                  <Link to={`/account/bookings/${row.id}#review`} className="rounded-full border border-mint px-4 py-2 text-sm font-semibold text-mint">Rate this visit</Link>
+                )}
+                {token && reviews.has(row.id) && (
+                  <Link to={`/account/bookings/${row.id}#review`} className="rounded-full border border-line px-4 py-2 text-sm">Your review</Link>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {(row.status === 'PENDING_PAYMENT' || row.status === 'PAYMENT_FAILED') && (
+                  <button type="button" disabled={paying === row.id} onClick={() => pay(row.id)} className="rounded-full bg-mint px-4 py-2 font-semibold text-mint-ink">
+                    {paying === row.id ? 'Paying…' : row.status === 'PAYMENT_FAILED' ? 'Retry payment' : 'Pay now'}
+                  </button>
+                )}
+                {canReschedule(row, staff, cutoffHours) && token && (
+                  <button type="button" onClick={() => setMoving(moving === row.id ? '' : row.id)} className="rounded-full border border-line px-4 py-2 text-sm">
+                    Reschedule
+                  </button>
+                )}
+                {canCancel(row, staff, cancelCutoff) && token && (
+                  <button type="button" onClick={() => void startCancel(row.id)} className="rounded-full border border-line px-4 py-2 text-sm">
+                    Cancel
+                  </button>
+                )}
+              </div>
+            </div>
             {cancelling === row.id && (
-              <form className="basis-full grid gap-2" onSubmit={(event) => { event.preventDefault(); void submitCancel(row.id); }}>
+              <form className="mt-4 grid gap-2" onSubmit={(event) => { event.preventDefault(); void submitCancel(row.id); }}>
                 <select className="rounded-2xl border border-line bg-transparent px-3 py-2 text-sm" value={reason} onChange={(event) => setReason(event.target.value as (typeof cancelReasons)[number][0])}>
                   {cancelReasons.map(([code, label]) => <option key={code} value={code}>{label}</option>)}
                 </select>
@@ -219,7 +308,7 @@ export function AccountPage() {
               </form>
             )}
             {moving === row.id && token && (
-              <div className="basis-full">
+              <div className="mt-4">
                 <RescheduleForm
                   bookingId={row.id}
                   party={Boolean(row.packageCode)}
@@ -248,9 +337,13 @@ export function AccountPage() {
   );
 }
 
-function label(row: BookingRow) {
-  if (row.paymentStatus === 'COMPLETED' && row.status !== 'CONFIRMED' && row.status !== 'COMPLETED') return 'PAID';
-  return row.status.replaceAll('_', ' ');
+function dayStart(value: string) {
+  const [year, month, day] = value.split('-').map(Number);
+  return new Date(year ?? 0, (month ?? 1) - 1, day ?? 1).getTime();
+}
+
+function dayEnd(value: string) {
+  return dayStart(value) + 86_400_000 - 1;
 }
 
 function normalize(row: Record<string, unknown>): BookingRow {
@@ -276,6 +369,7 @@ function normalize(row: Record<string, unknown>): BookingRow {
     paymentStatus: read('paymentStatus', 'payment_status') ? String(read('paymentStatus', 'payment_status')) : undefined,
     cancellationStatus: read('cancellationStatus', 'cancellation_status') ? String(read('cancellationStatus', 'cancellation_status')) : null,
     cancellationReason: read('cancellationReason', 'cancellation_reason') ? String(read('cancellationReason', 'cancellation_reason')) : null,
+    bookingNumber: read('bookingNumber', 'booking_number') ? String(read('bookingNumber', 'booking_number')) : null,
     addons: Array.isArray(row.addons)
       ? row.addons.flatMap((line) => {
         if (!line || typeof line !== 'object') return [];

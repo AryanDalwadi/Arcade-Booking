@@ -3,6 +3,8 @@ import type { Request, Response, Router } from 'express';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { bookingRescheduledEventSchema, eventTypes, packageCodeSchema, partyAddonSelectionSchema, partyStartClocks, type VenueAddonOffer } from '@arcade/contracts';
+import { issueDocument, syncBookingDocuments } from './documents';
+import type { DocumentSources } from './receiptSnapshot';
 import { readAuthContext, requireAnyRole, requireAuth } from '@arcade/service-auth';
 import type { Postgres } from '../adapters/postgres';
 import type { PartyCatalog, QuoteProvider } from '../adapters/catalog';
@@ -20,6 +22,7 @@ type Deps = {
   parties?: PartyCatalog;
   loyalty?: LoyaltyClient;
   paymentServiceUrl?: string;
+  documentSources?: DocumentSources;
 };
 
 const startSchema = z.object({
@@ -133,6 +136,17 @@ export function registerRescheduleRoutes(router: Router, deps: Deps) {
       [bookingId, body.startAt],
     )).rows[0];
     if (!hold) {
+      const applied = (await deps.db.query(
+        `SELECT id FROM booking_reschedule_holds
+         WHERE booking_id=$1 AND start_at=$2 AND status='COMPLETED'
+         LIMIT 1`,
+        [bookingId, body.startAt],
+      )).rows[0];
+      if (applied) {
+        await syncReceipts(deps, bookingId);
+        res.json({ success: true, data: { moved: true, alreadyApplied: true } });
+        return;
+      }
       res.status(409).json({ success: false, message: 'That reschedule hold ran out', code: 'HOLD_EXPIRED' });
       return;
     }
@@ -162,6 +176,7 @@ export function registerRescheduleRoutes(router: Router, deps: Deps) {
     }
     try {
       const moved = await commitMove(deps, built, String(hold.id));
+      await syncReceipts(deps, bookingId);
       res.json({ success: true, data: { moved: true, booking: moved } });
     } catch (error) {
       if (!inventoryCommitFailed(error)) await dropHold(deps, bookingId, body.startAt);
@@ -841,6 +856,7 @@ async function commitMove(deps: Deps, built: Built, holdId?: string) {
         toAmountCents: preview.amountCents,
         currency: preview.currency.trim(),
         ...(built.customerEmail ? { customerEmail: built.customerEmail } : {}),
+        ...(typeof built.row.booking_number === 'string' ? { bookingNumber: built.row.booking_number } : {}),
         timeZone: built.timeZone,
         ...(built.venueName ? { venueName: built.venueName } : {}),
         ...(Number(saved.duration_minutes) > 0 ? { durationMinutes: Number(saved.duration_minutes) } : {}),
@@ -897,7 +913,7 @@ async function commitMove(deps: Deps, built: Built, holdId?: string) {
     }
   }
   if (preview.refundCents > 0 && deps.paymentServiceUrl) {
-    await fetch(new URL('/v1/refunds', deps.paymentServiceUrl), {
+    const response = await fetch(new URL('/v1/refunds', deps.paymentServiceUrl), {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-auth-subject': built.actorId, 'x-auth-roles': 'ADMIN' },
       body: JSON.stringify({
@@ -906,6 +922,17 @@ async function commitMove(deps: Deps, built: Built, holdId?: string) {
         reason: `RESCHEDULE:${moved.historyId}`,
       }),
     }).catch(() => undefined);
+    const body = response ? await response.json().catch(() => null) as { data?: { id?: string } } | null : null;
+    if (body?.data?.id) {
+      await issueDocument(deps.db, {
+        bookingId: String(built.row.id),
+        kind: 'CREDIT_NOTE',
+        refundId: body.data.id,
+        amountCents: preview.refundCents,
+        currency: preview.currency,
+        refundReason: `RESCHEDULE:${moved.historyId}`,
+      }, deps.documentSources).catch(() => undefined);
+    }
   }
   return moved.saved;
 }
@@ -927,6 +954,11 @@ async function reserveMachine(deps: Deps, built: Built) {
   } catch {
     return undefined;
   }
+}
+
+async function syncReceipts(deps: Deps, bookingId: string) {
+  if (!deps.paymentServiceUrl) return;
+  await syncBookingDocuments(deps.db, deps.paymentServiceUrl, bookingId, deps.documentSources).catch(() => undefined);
 }
 
 async function dropHold(deps: Deps, bookingId: string, startAt: string) {

@@ -49,6 +49,7 @@ export type BookingListItem = Omit<Booking, 'machineId' | 'couponCode'> & {
   cancellationReason?: string | null;
   cancellationRefundCents?: number | null;
   cancellationCurrency?: string | null;
+  bookingNumber?: string | null;
 };
 
 type BookingWire = Partial<BookingListItem> & {
@@ -75,6 +76,7 @@ type BookingWire = Partial<BookingListItem> & {
   loyalty_discount_cents?: number;
   loyaltyDiscountCents?: number;
   addons?: BookingAddonLine[];
+  booking_number?: string | null;
 };
 
 function paymentStatusOf(value: string | undefined): BookingListItem['paymentStatus'] {
@@ -115,6 +117,7 @@ function normalizeBooking(value: BookingWire): BookingListItem {
     cancellationReason: textOrNull(value.cancellationReason),
     cancellationRefundCents: value.cancellationRefundCents == null ? null : Number(value.cancellationRefundCents),
     cancellationCurrency: textOrNull(value.cancellationCurrency),
+    bookingNumber: textOrNull(value.bookingNumber ?? value.booking_number),
   };
 }
 

@@ -2,6 +2,8 @@ import type { ReactNode } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from './auth';
 import { AccountPage } from './pages/AccountPage';
+import { BookingVisitPage } from './pages/BookingVisitPage';
+import { ReceiptPage } from './pages/ReceiptPage';
 import { BookPage } from './pages/BookPage';
 import { GamesPage } from './pages/GamesPage';
 import { HomePage } from './pages/HomePage';
@@ -26,6 +28,8 @@ export default function App() {
           <Route path="book" element={<BookPage />} />
           <Route path="login" element={<LoginPage />} />
           <Route path="account/bookings" element={<RequireAuth><AccountPage /></RequireAuth>} />
+          <Route path="account/bookings/:id" element={<RequireAuth><BookingVisitPage /></RequireAuth>} />
+          <Route path="account/bookings/:id/receipts/:documentNumber" element={<RequireAuth><ReceiptPage /></RequireAuth>} />
           <Route path="account/rewards" element={<RequireAuth next="/account/rewards"><RewardsPage /></RequireAuth>} />
         </Route>
       </Routes>

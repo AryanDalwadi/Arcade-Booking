@@ -4,3 +4,5 @@ Arcade Booking Functionality Left to develop :
 2- suppose after booking suppose guest count increase or decrease over phone call with arcade team we can settle or do in system with manually.
 3 - Total amount certain amount so pre paid. after total payment we can do manually like after they arrive and payment or any other way.
 4 - Refund issue functionality not yet to developed. 
+5- Promotion applied on first booking after reschedule that time amount should change? Or cancel that booking to still apply that promotion ?
+6- Prompt 5 – Email, SMS and WhatsApp confirmations left
