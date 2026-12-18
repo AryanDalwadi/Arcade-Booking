@@ -1,4 +1,4 @@
-const gateway = import.meta.env.VITE_API_GATEWAY_URL || 'http://localhost:4000';
+export const gateway = import.meta.env.VITE_API_GATEWAY_URL || 'http://localhost:4000';
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number) {

@@ -16,15 +16,18 @@ let dependencyReady = false;
 let acceptingTraffic = true;
 
 async function connectDependencies() {
-  try {
-    await kafka.consume(['arcade.booking.created.v1','arcade.booking.rescheduled.v1','arcade.booking.cancellation-requested.v1','arcade.booking.cancellation-accepted.v1','arcade.booking.cancellation-rejected.v1','arcade.payment.completed.v1','arcade.payment.failed.v1','arcade.inventory.reserved.v1','arcade.inventory.rejected.v1','arcade.loyalty.earned.v1','arcade.loyalty.points-expiring.v1','arcade.loyalty.tier-changed.v1'], (event) => handleEvent(db, event, mailer));
-    dependencyReady = true;
-  } catch (error) {
-    dependencyReady = false;
-    log('error', 'dependency.startup.failed', {
-      service: 'notification',
-      error: error instanceof Error ? error.message : String(error),
-    });
+  while (acceptingTraffic && !dependencyReady) {
+    try {
+      await kafka.consume(['arcade.booking.created.v1','arcade.booking.rescheduled.v1','arcade.booking.cancellation-requested.v1','arcade.booking.cancellation-accepted.v1','arcade.booking.cancellation-rejected.v1','arcade.payment.completed.v1','arcade.payment.failed.v1','arcade.inventory.reserved.v1','arcade.inventory.rejected.v1','arcade.loyalty.earned.v1','arcade.loyalty.points-expiring.v1','arcade.loyalty.tier-changed.v1'], (event) => handleEvent(db, event, mailer));
+      dependencyReady = true;
+    } catch (error) {
+      dependencyReady = false;
+      log('error', 'dependency.startup.failed', {
+        service: 'notification',
+        error: error instanceof Error ? error.message : String(error),
+      });
+      await new Promise((resolve) => setTimeout(resolve, 2_000));
+    }
   }
 }
 

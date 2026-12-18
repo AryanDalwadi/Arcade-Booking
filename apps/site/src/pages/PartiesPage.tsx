@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import type { PartyType } from '@arcade/contracts';
 import { api } from '../api';
 import { PartyReservation } from './PartyReservation';
+import { PublicReviews } from './PublicReviews';
 
 export function PartiesPage() {
   const { code } = useParams();
@@ -36,7 +37,12 @@ export function PartiesPage() {
           </Link>
         ))}
       </div>
-      {selected ? <PartyReservation partyCode={selected.code} /> : <p className="text-muted">Choose a party to start the booking.</p>}
+      {selected ? (
+        <>
+          <PublicReviews packageCode={selected.code} />
+          <PartyReservation partyCode={selected.code} />
+        </>
+      ) : <p className="text-muted">Choose a party to start the booking.</p>}
     </div>
   );
 }

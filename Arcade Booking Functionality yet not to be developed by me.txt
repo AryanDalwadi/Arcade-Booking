@@ -4,3 +4,53 @@ Arcade Booking Functionality Left to develop :
 2- suppose after booking suppose guest count increase or decrease over phone call with arcade team we can settle or do in system with manually.
 3 - Total amount certain amount so pre paid. after total payment we can do manually like after they arrive and payment or any other way.
 4 - Refund issue functionality not yet to developed. 
+5- Promotion applied on first booking after reschedule that time amount should change? Or cancel that booking to still apply that promotion ?
+6- Prompt 5 – Email, SMS and WhatsApp confirmations left
+7 - Gift cards and gift vouchers
+8- Prompt 8 – Waitlist for fully booked slots
+9 - Prompt 9 – Multiple contact persons for party bookings
+
+
+2. Staff scheduling and management
+
+- Staff profiles.
+- Venue assignment.
+- Shift scheduling.
+- Attendance.
+- Staff permissions.
+- Task assignment.
+
+3. Inventory and maintenance dashboard
+- Machine maintenance records.
+- Service history.
+- Machine utilization.
+- Downtime tracking.
+- Repair requests.
+- Maintenance schedules.
+
+4 POS and counter billing
+
+Allow staff to create walk-in bookings and sell additional items such as food, beverages, game credits, and merchandise.
+
+Support payment reconciliation and shift-wise cash reports.
+
+5 Customer CRM
+- Customer profiles.
+- Total spending.
+- Booking history.
+- Customer segmentation.
+- Repeat customer reports.
+- Customer notes.
+- Marketing consent.
+
+
+Other important admin features:
+- Refund approval workflow.
+- Booking reschedule approval.
+- Manual booking creation.
+- Manual payment recording.
+- Venue-wise staff access.
+- Audit logs for every admin change.
+- Dynamic pricing configuration.
+- Customer support ticket management.
+- Export reports to Excel/PDF.

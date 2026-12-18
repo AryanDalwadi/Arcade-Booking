@@ -46,6 +46,19 @@ describe('API gateway', () => {
     expect(await response.json()).toMatchObject({ status: 'ok', service: 'api-gateway' });
   });
 
+  it('lets guests read published reviews', async () => {
+    const upstream = await serveUpstream((request, response) => {
+      response.setHeader('content-type', 'application/json');
+      response.end(JSON.stringify({ path: request.url }));
+    });
+    const origin = await serve({ BOOKING_SERVICE_URL: upstream });
+    const summary = await fetch(`${origin}/api/booking/reviews/summary?venueId=20000000-0000-4000-8000-000000000001`);
+    expect(summary.status).toBe(200);
+    expect(await summary.json()).toEqual({ path: '/v1/reviews/summary?venueId=20000000-0000-4000-8000-000000000001' });
+    const mine = await fetch(`${origin}/api/booking/reviews/mine`);
+    expect(mine.status).toBe(401);
+  });
+
   it('protects service routes', async () => {
     const origin = await serve();
     const response = await fetch(`${origin}/api/booking/bookings`);

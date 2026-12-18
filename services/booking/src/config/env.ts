@@ -7,6 +7,7 @@ const schema = z.object({
   PORT: z.coerce.number().int().positive().default(4003),
   DATABASE_URL: z.string().min(1).default('postgres://postgres:postgres@localhost:5432/arcade_booking'),
   CATALOG_SERVICE_URL: z.string().url().default('http://localhost:4002'),
+  IDENTITY_SERVICE_URL: z.string().url().default('http://localhost:4001'),
   INVENTORY_SERVICE_URL: z.string().url().default('http://localhost:4005'),
   LOYALTY_SERVICE_URL: z.string().url().default('http://localhost:4108'),
   PAYMENT_SERVICE_URL: z.string().url().default('http://localhost:4104'),
@@ -14,7 +15,9 @@ const schema = z.object({
   KAFKA_CLIENT_ID: z.string().default('arcade-booking'),
   REDIS_URL: z.string().default('redis://localhost:6379'),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
-  
+  CLOUDINARY_CLOUD_NAME: z.string().default(''),
+  CLOUDINARY_API_KEY: z.string().default(''),
+  CLOUDINARY_API_SECRET: z.string().default(''),
 });
 
 export type Env = z.infer<typeof schema>;

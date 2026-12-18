@@ -553,7 +553,7 @@ export function BookingsPage({ portal }: { portal: 'customer' | 'admin' }) {
                     <td className={cellClass}>{(currentPage - 1) * pageSize + index + 1}</td>
                     {portal === 'admin' && <td className={cellClass}>{userLabel(booking.userId, users)}</td>}
                     <td className={cellClass}>
-                      <div>{bookingLabel(booking, machines)}</div>
+                      <div>{booking.bookingNumber ? `${booking.bookingNumber} · ` : ''}{bookingLabel(booking, machines)}</div>
                       {(booking.addons ?? []).length > 0 && (
                         <div className="mt-1 text-xs text-muted">
                           {booking.addons?.map((line) => `${line.name} × ${line.quantity}`).join(', ')}
@@ -612,7 +612,12 @@ export function BookingsPage({ portal }: { portal: 'customer' | 'admin' }) {
           <AdminBookingDetail
             booking={detail}
             canDecide={canDelete}
+            canComplete={portal === 'admin'}
             onChanged={() => { void dispatch(fetchBookings(bookingScope)); }}
+            onCompleted={() => {
+              setDetail((current) => current ? { ...current, status: 'COMPLETED' } : current);
+              void dispatch(fetchBookings(bookingScope));
+            }}
           />
         )}
       </Modal>

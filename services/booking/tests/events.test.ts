@@ -28,7 +28,11 @@ describe('booking payment and inventory events', () => {
 
   it('confirms an expired booking when the captured payment arrives', async () => {
     const query = vi.fn(async () => ({ rows: [], rowCount: 1 }));
-    await handleBookingEvent({ query } as unknown as Postgres, {
+    const db = {
+      query,
+      transaction: async (work: (client: { query: typeof query }) => Promise<unknown>) => work({ query }),
+    };
+    await handleBookingEvent(db as unknown as Postgres, {
       eventId: randomUUID(),
       eventType: eventTypes.paymentCompleted,
       version: 1,

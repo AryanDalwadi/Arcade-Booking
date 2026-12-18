@@ -3,6 +3,8 @@ import { PortalLayout } from './components/ProtectedLayout';
 import { homeFor } from './features/roles';
 import { AuthPage } from './pages/AuthPage';
 import { BookingsPage } from './pages/BookingsPage';
+import { ReceiptPage } from './pages/ReceiptPage';
+import { ReviewsPage } from './pages/ReviewsPage';
 import { BookingRulesPage } from './pages/BookingRulesPage';
 import { CatalogPage } from './pages/CatalogPage';
 import { DashboardPage } from './pages/DashboardPage';
@@ -60,9 +62,11 @@ export default function App() {
         <Route path="package-defaults" element={<PackageDefaultsPage />} />
         <Route path="booking-rules" element={<BookingRulesPage />} />
         <Route path="bookings" element={<BookingsPage portal="admin" />} />
+        <Route path="bookings/:id/receipts/:documentNumber" element={<ReceiptPage />} />
         <Route path="notifications" element={<NotificationsPage />} />
         <Route path="loyalty" element={<LoyaltyPage />} />
         <Route path="coupons" element={<CouponsPage />} />
+        <Route path="reviews" element={<ReviewsPage />} />
         <Route path="*" element={<UnmappedMenuPage />} />
       </Route>
       <Route path="/forbidden" element={<ForbiddenPage />} />

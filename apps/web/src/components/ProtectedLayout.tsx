@@ -147,7 +147,9 @@ export function AccountMenu({ user }: { user: SessionUser }) {
 function canOpenAdminPath(pathname: string, access: MenuAccess[]): boolean {
   const path = pathname.replace(/\/$/, '') || '/admin';
   if (path === '/admin') return true;
-  const match = access.find((menu) => menu.url === path);
+  const match = access
+    .filter((menu) => menu.url === path || path.startsWith(`${menu.url}/`))
+    .sort((left, right) => right.url.length - left.url.length)[0];
   return menuGrants(match).canOpen;
 }
 

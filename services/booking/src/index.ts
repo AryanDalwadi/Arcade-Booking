@@ -9,6 +9,8 @@ import { InventoryClient } from './adapters/inventory';
 import { LoyaltyClient } from './adapters/loyalty';
 import { createHttpApp } from './http/app';
 import { bookingRoutes, expireHeldBookings, handleBookingEvent } from './application/context';
+import { backfillDocuments } from './application/documents';
+import type { DocumentSources } from './application/receiptSnapshot';
 
 const db = new Postgres(env.DATABASE_URL);
 const kafka = new KafkaAdapter(env.KAFKA_CLIENT_ID, env.KAFKA_BROKERS.split(',').map((x) => x.trim()));
@@ -16,6 +18,11 @@ const redis = new RedisAdapter(env.REDIS_URL);
 const catalog = new CatalogClient(env.CATALOG_SERVICE_URL);
 const inventory = new InventoryClient(env.INVENTORY_SERVICE_URL);
 const loyalty = new LoyaltyClient(env.LOYALTY_SERVICE_URL);
+const documentSources: DocumentSources = {
+  catalogUrl: env.CATALOG_SERVICE_URL,
+  identityUrl: env.IDENTITY_SERVICE_URL,
+  paymentUrl: env.PAYMENT_SERVICE_URL,
+};
 let dependencyReady = false;
 let acceptingTraffic = true;
 let relayTimer: NodeJS.Timeout | undefined;
@@ -43,7 +50,7 @@ async function connectDependencies() {
           'arcade.inventory.released.v1',
           'arcade.payment.refunded.v1',
         ],
-        (event) => handleBookingEvent(db, event),
+        (event) => handleBookingEvent(db, event, documentSources),
       );
       await redis.connect();
       relayTimer = setInterval(() => void relayOutbox().catch((error) => log('error', 'outbox.relay.failed', {
@@ -66,18 +73,34 @@ const app = createHttpApp({
   dbReady: () => db.ready(),
   dependencyReady: () => dependencyReady,
   acceptingTraffic: () => acceptingTraffic,
-  routes: bookingRoutes(db, redis, catalog, inventory, catalog, loyalty, env.PAYMENT_SERVICE_URL),
+  routes: bookingRoutes(db, redis, catalog, inventory, catalog, loyalty, env.PAYMENT_SERVICE_URL, documentSources),
 });
 const server = createServer(app);
 holdTimer = setInterval(() => void expireHeldBookings(db, loyalty, inventory).catch((error) => log('error', 'booking.hold.expire.failed', {
   service: 'booking',
   error: error instanceof Error ? error.message : String(error),
 })), 5_000);
-server.listen(env.PORT, () => log('info', 'service.listen', {
-  service: 'booking',
-  port: env.PORT,
-  config: publicConfig(env),
-}));
+server.listen(env.PORT, () => {
+  log('info', 'service.listen', {
+    service: 'booking',
+    port: env.PORT,
+    config: publicConfig(env),
+  });
+  void (async () => {
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      try {
+        await backfillDocuments(db, env.PAYMENT_SERVICE_URL, documentSources);
+        return;
+      } catch (error) {
+        log('error', 'booking.documents.backfill.failed', {
+          service: 'booking',
+          error: error instanceof Error ? error.message : String(error),
+        });
+        await new Promise((resolve) => setTimeout(resolve, 2_000));
+      }
+    }
+  })();
+});
 void connectDependencies();
 
 installShutdown(server, {

@@ -252,4 +252,82 @@ describe('Razorpay webhook and pending payments', () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it('does not refund a reschedule difference when the visit already moved', async () => {
+    const refunds: string[] = [];
+    const settled = await confirmReschedule(200, { success: true, data: { moved: true, alreadyApplied: true } }, refunds);
+    expect(settled.status).toBe(200);
+    expect(refunds).toEqual([]);
+  });
+
+  it('refunds a reschedule difference only when the visit was not moved', async () => {
+    const refunds: string[] = [];
+    const settled = await confirmReschedule(409, { success: false, code: 'HOLD_EXPIRED' }, refunds);
+    expect(settled.status).toBe(200);
+    expect(refunds).toEqual(['refund']);
+  });
 });
+
+async function confirmReschedule(settleStatus: number, settleBody: unknown, refunds: string[]) {
+  const reschedule = {
+    ...pending,
+    id: '20000000-0000-4000-8000-000000000002',
+    purpose: 'RESCHEDULE',
+    reschedule_start_at: '2026-12-18T09:30:00.000Z',
+    amount_cents: 147420,
+    status: 'PENDING' as const,
+  };
+  const original = { ...pending, status: 'COMPLETED' as const };
+  const db = {
+    query: vi.fn(async (sql: string) => {
+      if (sql.includes('razorpay_order_id')) return { rows: [{ ...reschedule }], rowCount: 1 };
+      if (sql.includes("purpose='BOOKING'")) return { rows: [original], rowCount: 1 };
+      if (sql.includes('FROM refunds')) return { rows: [], rowCount: 0 };
+      return { rows: [], rowCount: 0 };
+    }),
+    transaction: async (work: (client: { query: ReturnType<typeof vi.fn> }) => Promise<unknown>) => work({
+      query: vi.fn(async (sql: string) => {
+        if (sql.includes('FOR UPDATE')) return { rows: [{ ...reschedule }], rowCount: 1 };
+        if (sql.includes('UPDATE payments')) {
+          reschedule.status = 'COMPLETED';
+          return { rows: [{ ...reschedule }], rowCount: 1 };
+        }
+        if (sql.includes('INSERT INTO refunds')) {
+          refunds.push('refund');
+          return { rows: [{ id: '40000000-0000-4000-8000-000000000099' }], rowCount: 1 };
+        }
+        return { rows: [], rowCount: 1 };
+      }),
+    }),
+  } as unknown as Postgres;
+  const realFetch = globalThis.fetch;
+  vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.includes('/reschedule/settle')) {
+      return Promise.resolve(new Response(JSON.stringify(settleBody), { status: settleStatus }));
+    }
+    if (url.includes('/v1/bookings/')) {
+      return Promise.resolve(new Response(JSON.stringify({ success: true, data: {} }), { status: 200 }));
+    }
+    return realFetch(input, init);
+  });
+  try {
+    const origin = await serve(db, { bookingServiceUrl: 'http://booking.test' });
+    const signature = sign(`${pending.razorpay_order_id}|pay_move`, 'key_secret_test');
+    return await fetch(`${origin}/v1/orders/${pending.booking_id}/confirm`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-auth-subject': pending.user_id!,
+        'x-auth-roles': 'CUSTOMER',
+      },
+      body: JSON.stringify({
+        orderId: pending.razorpay_order_id,
+        paymentId: 'pay_move',
+        signature,
+      }),
+    });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+}

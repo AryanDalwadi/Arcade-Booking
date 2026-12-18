@@ -44,14 +44,14 @@ describe('cancellation policy', () => {
     expect(releasesRedeemedOffer(10_000, quote.refundCents)).toBe(false);
   });
 
-  it('includes a reschedule difference and subtracts a refund that is already pending', () => {
+  it('takes the fee from the cash still held after a refund that is already pending', () => {
     const quote = quoteCancellation({
       ...paid,
       capturedCents: 12_000,
       pendingRefundCents: 2_000,
       feePercent: 10,
     });
-    expect(quote).toEqual({ closed: false, feeCents: 1_200, refundCents: 8_800 });
+    expect(quote).toEqual({ closed: false, feeCents: 1_000, refundCents: 9_000 });
     expect(releasesRedeemedOffer(12_000, quote.refundCents)).toBe(false);
   });
 

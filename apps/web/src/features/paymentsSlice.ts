@@ -22,10 +22,27 @@ function normalizeDelivery(row: WireDelivery): NotificationDelivery {
   };
 }
 
+export type DeliveryQuery = {
+  email: string;
+  status: string;
+  from: string;
+  to: string;
+  page: number;
+  pageSize: number;
+};
+
+type DeliveryPage = {
+  items: NotificationDelivery[];
+  total: number;
+  page: number;
+  pageSize: number;
+};
+
 type PaymentsState = {
   payingBookingId: string | null;
   payError: string | null;
   deliveries: NotificationDelivery[];
+  deliveriesTotal: number;
   deliveriesStatus: 'idle' | 'loading' | 'succeeded' | 'failed';
   deliveriesError: string | null;
 };
@@ -34,6 +51,7 @@ const initialState: PaymentsState = {
   payingBookingId: null,
   payError: null,
   deliveries: [],
+  deliveriesTotal: 0,
   deliveriesStatus: 'idle',
   deliveriesError: null,
 };
@@ -99,11 +117,26 @@ export const syncPaidBooking = createAsyncThunk<{ bookingId: string; alreadyPaid
   },
 );
 
-export const fetchDeliveries = createAsyncThunk<NotificationDelivery[]>(
+export const fetchDeliveries = createAsyncThunk<DeliveryPage, DeliveryQuery>(
   'payments/fetchDeliveries',
-  async () => {
-    const response = await api<ApiSuccess<WireDelivery[]>>('/api/notification/deliveries');
-    return response.data.map(normalizeDelivery);
+  async (query) => {
+    const params = new URLSearchParams({
+      page: String(query.page),
+      pageSize: String(query.pageSize),
+    });
+    if (query.email.trim()) params.set('email', query.email.trim());
+    if (query.status && query.status !== 'ALL') params.set('status', query.status);
+    if (query.from) params.set('from', query.from);
+    if (query.to) params.set('to', query.to);
+    const response = await api<ApiSuccess<{ items: WireDelivery[]; total: number; page: number; pageSize: number }>>(
+      `/api/notification/deliveries?${params.toString()}`,
+    );
+    return {
+      items: response.data.items.map(normalizeDelivery),
+      total: response.data.total,
+      page: response.data.page,
+      pageSize: response.data.pageSize,
+    };
   },
 );
 
@@ -140,7 +173,8 @@ const paymentsSlice = createSlice({
       })
       .addCase(fetchDeliveries.fulfilled, (state, action) => {
         state.deliveriesStatus = 'succeeded';
-        state.deliveries = action.payload;
+        state.deliveries = action.payload.items;
+        state.deliveriesTotal = action.payload.total;
       })
       .addCase(fetchDeliveries.rejected, (state, action) => {
         state.deliveriesStatus = 'failed';

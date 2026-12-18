@@ -22,6 +22,7 @@ function isPublicPartyAccess(method: string, path: string): boolean {
   if (method === 'POST' && path === '/api/booking/party-quote') return true;
   if (method === 'POST' && path === '/api/booking/coupon-preview') return true;
   if (method === 'GET' && path === '/api/booking/offers') return true;
+  if (method === 'GET' && (path === '/api/booking/reviews' || path === '/api/booking/reviews/summary')) return true;
   return method === 'POST' && publicPartyHold.test(path);
 }
 

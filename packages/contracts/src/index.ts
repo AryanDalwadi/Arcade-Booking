@@ -330,6 +330,7 @@ export const bookingCreatedPayloadSchema = bookingSchema.pick({
   durationMinutes: true, amountCents: true, currency: true,
 }).extend({
   customerEmail: z.email().optional(),
+  bookingNumber: z.string().min(6).max(40).optional(),
 });
 const mailAddonSchema = z.object({
   name: z.string().min(1).max(160),
@@ -344,6 +345,7 @@ export const paymentEventPayloadSchema = paymentSchema.pick({
   durationMinutes: z.number().int().positive().max(480).optional(),
   packageCode: z.string().min(1).max(40).nullable().optional(),
   guestCount: z.number().int().nonnegative().max(500).nullable().optional(),
+  bookingNumber: z.string().min(6).max(40).optional(),
 });
 export const inventoryEventPayloadSchema = z.object({
   bookingId: z.uuid(),
@@ -415,6 +417,7 @@ export const bookingRescheduledPayloadSchema = z.object({
   toAddons: z.array(mailAddonSchema).max(30).optional(),
   couponCode: z.string().min(1).max(40).nullable().optional(),
   promotionName: z.string().min(1).max(120).nullable().optional(),
+  bookingNumber: z.string().min(6).max(40).optional(),
 });
 export const paymentRefundedPayloadSchema = z.object({
   refundId: z.uuid(),
@@ -474,6 +477,8 @@ export const bookingCancellationNoticeSchema = z.object({
   guestCount: z.number().int().nonnegative().max(500).optional(),
   refundCents: z.number().int().nonnegative().optional(),
   currency: z.string().length(3).optional(),
+  bookingNumber: z.string().min(6).max(40).optional(),
+  creditNoteNumber: z.string().min(8).max(48).optional(),
 });
 export const bookingCancellationRequestedEventSchema = createEventEnvelopeSchema(
   eventTypes.bookingCancellationRequested, bookingCancellationNoticeSchema,
