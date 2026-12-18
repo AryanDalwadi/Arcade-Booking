@@ -287,6 +287,9 @@ services:
         INVENTORY_SERVICE_URL: "http://inventory:4106",
         LOYALTY_SERVICE_URL: "http://loyalty:4108",
         PAYMENT_SERVICE_URL: "http://payment:4104",
+        CLOUDINARY_CLOUD_NAME: "${CLOUDINARY_CLOUD_NAME:-}",
+        CLOUDINARY_API_KEY: "${CLOUDINARY_API_KEY:-}",
+        CLOUDINARY_API_SECRET: "${CLOUDINARY_API_SECRET:-}",
       }
 
   payment:

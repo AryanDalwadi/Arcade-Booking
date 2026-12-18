@@ -25,6 +25,7 @@ type Review = {
   displayName: string;
   createdAt: string;
   moderationNote: string | null;
+  media?: Array<{ kind: 'image' | 'video' | 'file'; url: string }>;
 };
 
 export function ReviewsPage() {
@@ -89,7 +90,7 @@ export function ReviewsPage() {
     <div className="grid gap-4">
       <PageTitle eyebrow="Operations" title="Reviews" />
       <p className="text-sm text-muted">
-        Show on website publishes the review for visitors. Do not publish keeps it off and sends your note to the customer. Take off website removes a review that is already public. A customer can update their review for 30 days, and that update waits here until you show it again.
+        A review appears on the website as soon as the customer sends it, after the booked time and the visit length have passed. Take off website removes a review that is already public. Show on website puts it back. Do not publish keeps it off and sends your note to the customer.
       </p>
       {error && <ResourceMessage kind="error">{error}</ResourceMessage>}
       <div className="flex flex-wrap items-end gap-3">
@@ -151,6 +152,14 @@ export function ReviewsPage() {
                       {'★'.repeat(review.rating)}{'☆'.repeat(5 - review.rating)}
                     </p>
                     {review.body && <p className="mt-2 max-w-md">{review.body}</p>}
+                    {(review.media ?? []).length > 0 && (
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        {(review.media ?? []).map((item) => (
+                          item.kind === 'image' ? <img key={item.url} src={item.url} alt="" className="h-16 w-16 rounded object-cover" />
+                            : <a key={item.url} href={item.url} className="text-mint underline" target="_blank" rel="noreferrer">{item.kind === 'video' ? 'Video' : 'PDF'}</a>
+                        ))}
+                      </div>
+                    )}
                     <p className="mt-1 text-xs text-muted">{new Date(review.createdAt).toLocaleString()}</p>
                   </td>
                   <td className={tdClass}>

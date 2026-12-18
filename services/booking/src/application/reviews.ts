@@ -1,13 +1,22 @@
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { readAuthContext, requireAnyRole, requireAuth } from '@arcade/service-auth';
+import { cloudinaryReady, confirmReviewUpload, removeReviewFile, reviewFileUrl, signReviewUpload } from '../adapters/cloudinary';
 import type { Postgres } from '../adapters/postgres';
+import { classifyUpload, mediaCaps, mediaLimitMessage, type ResourceType, type UploadKind } from '../domain/reviewMedia';
 
 const editWindowMs = 30 * 24 * 60 * 60 * 1000;
+
+const mediaItem = z.object({
+  publicId: z.string().trim().min(1).max(240),
+  resourceType: z.enum(['image', 'video', 'raw']),
+  bytes: z.number().int().positive(),
+});
 
 const reviewBody = z.object({
   rating: z.number().int().min(1).max(5),
   body: z.string().trim().max(1000).optional(),
+  media: z.array(mediaItem).max(5).optional(),
 });
 
 type ReviewRow = {
@@ -28,6 +37,14 @@ type ReviewRow = {
   moderation_note: string | null;
 };
 
+type MediaRow = {
+  review_id: string;
+  kind: UploadKind;
+  public_id: string;
+  resource_type: ResourceType;
+  format: string;
+};
+
 type BookingRow = {
   id: string;
   user_id: string;
@@ -35,6 +52,8 @@ type BookingRow = {
   venue_id: string | null;
   machine_id: string | null;
   package_code: string | null;
+  start_at: Date | string;
+  duration_minutes: number;
 };
 
 const reviewColumns = `id, booking_id, user_id, rating, body, status, venue_id, machine_id, package_code, display_name, created_at, updated_at, moderated_at, moderated_by, moderation_note`;
@@ -86,6 +105,7 @@ export function registerReviewRoutes(router: Router, deps: { db: Postgres; ident
        LIMIT 50`,
       target.params,
     );
+    const media = await mediaByReview(deps.db, rows.rows.map((row) => row.id));
     res.json({
       success: true,
       data: rows.rows.map((row) => ({
@@ -97,6 +117,7 @@ export function registerReviewRoutes(router: Router, deps: { db: Postgres; ident
         venueId: row.venue_id,
         machineId: row.machine_id,
         packageCode: row.package_code,
+        media: media.get(row.id) ?? [],
       })),
     });
   });
@@ -117,7 +138,8 @@ export function registerReviewRoutes(router: Router, deps: { db: Postgres; ident
        LIMIT 100`,
       [status, venueId, packageCode, machineId],
     );
-    res.json({ success: true, data: rows.rows.map(presentReview) });
+    const media = await mediaByReview(deps.db, rows.rows.map((row) => row.id));
+    res.json({ success: true, data: rows.rows.map((row) => presentReview(row, media.get(row.id) ?? [])) });
   });
 
   router.post('/admin/reviews/:id/moderate', requireAuth, requireAnyRole('ADMIN', 'STAFF'), async (req, res) => {
@@ -148,7 +170,36 @@ export function registerReviewRoutes(router: Router, deps: { db: Postgres; ident
       res.status(404).json({ success: false, message: 'That review was not found', code: 'REVIEW_NOT_FOUND' });
       return;
     }
-    res.json({ success: true, data: presentReview(row) });
+    const media = await mediaByReview(deps.db, [row.id]);
+    res.json({ success: true, data: presentReview(row, media.get(row.id) ?? []) });
+  });
+
+  router.post('/bookings/:id/review/uploads', requireAuth, async (req, res) => {
+    const booking = await ownedBooking(deps.db, req, res);
+    if (!booking) return;
+    if (!visitFinished(booking)) {
+      res.status(409).json({ success: false, message: 'You can rate this visit after it has finished', code: 'REVIEW_NOT_ELIGIBLE' });
+      return;
+    }
+    if (!cloudinaryReady()) {
+      res.status(503).json({ success: false, message: 'File upload is not available right now', code: 'MEDIA_UNAVAILABLE' });
+      return;
+    }
+    const input = z.object({
+      contentType: z.string().trim().max(100),
+      bytes: z.number().int().positive(),
+    }).parse(req.body);
+    const classified = classifyUpload(input.contentType, input.bytes);
+    if ('error' in classified) {
+      res.status(422).json({ success: false, message: classified.error, code: 'MEDIA_INVALID' });
+      return;
+    }
+    const signed = signReviewUpload(booking.id, classified.resourceType);
+    if (!signed) {
+      res.status(503).json({ success: false, message: 'File upload is not available right now', code: 'MEDIA_UNAVAILABLE' });
+      return;
+    }
+    res.json({ success: true, data: signed });
   });
 
   router.get('/bookings/:id/review', requireAuth, async (req, res) => {
@@ -159,14 +210,15 @@ export function registerReviewRoutes(router: Router, deps: { db: Postgres; ident
       res.status(404).json({ success: false, message: 'That review was not found', code: 'REVIEW_NOT_FOUND' });
       return;
     }
-    res.json({ success: true, data: presentReview(row) });
+    const media = await mediaByReview(deps.db, [row.id]);
+    res.json({ success: true, data: presentReview(row, media.get(row.id) ?? []) });
   });
 
   router.post('/bookings/:id/review', requireAuth, async (req, res) => {
     const booking = await ownedBooking(deps.db, req, res);
     if (!booking) return;
-    if (booking.status !== 'COMPLETED') {
-      res.status(409).json({ success: false, message: 'Only a completed visit can be reviewed', code: 'REVIEW_NOT_ELIGIBLE' });
+    if (!visitFinished(booking)) {
+      res.status(409).json({ success: false, message: 'You can rate this visit after it has finished', code: 'REVIEW_NOT_ELIGIBLE' });
       return;
     }
     const existing = await reviewForBooking(deps.db, booking.id);
@@ -175,6 +227,8 @@ export function registerReviewRoutes(router: Router, deps: { db: Postgres; ident
       return;
     }
     const input = reviewBody.parse(req.body);
+    const storedMedia = await acceptMedia(res, booking.id, input.media ?? []);
+    if (!storedMedia) return;
     const name = await loadDisplayName(deps.identityUrl, booking.user_id);
     if (!name) {
       res.status(409).json({ success: false, message: 'Customer name is not available', code: 'REVIEW_NAME_MISSING' });
@@ -182,11 +236,14 @@ export function registerReviewRoutes(router: Router, deps: { db: Postgres; ident
     }
     const inserted = await deps.db.query<ReviewRow>(
       `INSERT INTO booking_reviews(booking_id, user_id, rating, body, status, venue_id, machine_id, package_code, display_name)
-       VALUES ($1, $2, $3, $4, 'PENDING', $5, $6, $7, $8)
+       VALUES ($1, $2, $3, $4, 'APPROVED', $5, $6, $7, $8)
        RETURNING ${reviewColumns}`,
       [booking.id, booking.user_id, input.rating, blankToNull(input.body), booking.venue_id, booking.machine_id, booking.package_code, name],
     );
-    res.status(201).json({ success: true, data: presentReview(inserted.rows[0]!) });
+    const created = inserted.rows[0]!;
+    await saveMedia(deps.db, created.id, storedMedia);
+    const media = await mediaByReview(deps.db, [created.id]);
+    res.status(201).json({ success: true, data: presentReview(created, media.get(created.id) ?? []) });
   });
 
   router.patch('/bookings/:id/review', requireAuth, async (req, res) => {
@@ -204,7 +261,7 @@ export function registerReviewRoutes(router: Router, deps: { db: Postgres; ident
     const input = reviewBody.parse(req.body);
     const updated = await deps.db.query<ReviewRow>(
       `UPDATE booking_reviews
-       SET rating = $2, body = $3, status = 'PENDING', moderation_note = NULL, moderated_at = NULL, moderated_by = NULL, updated_at = now()
+       SET rating = $2, body = $3, status = 'APPROVED', moderation_note = NULL, moderated_at = NULL, moderated_by = NULL, updated_at = now()
        WHERE id = $1
        RETURNING ${reviewColumns}`,
       [row.id, input.rating, blankToNull(input.body)],
@@ -224,7 +281,12 @@ export function registerReviewRoutes(router: Router, deps: { db: Postgres; ident
       res.status(409).json({ success: false, message: 'This review can no longer be changed', code: 'REVIEW_LOCKED' });
       return;
     }
+    const files = await deps.db.query<Pick<MediaRow, 'public_id' | 'resource_type'>>(
+      `SELECT public_id, resource_type FROM booking_review_media WHERE review_id = $1`,
+      [row.id],
+    );
     await deps.db.query(`DELETE FROM booking_reviews WHERE id = $1`, [row.id]);
+    await Promise.all(files.rows.map((file) => removeReviewFile(file.public_id, file.resource_type).catch(() => undefined)));
     res.status(204).end();
   });
 }
@@ -263,7 +325,7 @@ async function ownedBooking(db: Postgres, req: Request, res: Response): Promise<
     return null;
   }
   const booking = (await db.query<BookingRow>(
-    `SELECT id, user_id, status, venue_id, machine_id, package_code FROM bookings WHERE id = $1`,
+    `SELECT id, user_id, status, venue_id, machine_id, package_code, start_at, duration_minutes FROM bookings WHERE id = $1`,
     [id.data],
   )).rows[0];
   if (!booking || booking.user_id !== auth.subject) {
@@ -300,11 +362,89 @@ function blankToNull(value: string | undefined): string | null {
   return text || null;
 }
 
+function visitFinished(booking: BookingRow): boolean {
+  if (!['CONFIRMED', 'COMPLETED'].includes(booking.status)) return false;
+  const start = new Date(booking.start_at).getTime();
+  const minutes = Number(booking.duration_minutes);
+  if (!Number.isFinite(start) || !Number.isFinite(minutes) || minutes <= 0) return false;
+  return Date.now() >= start + minutes * 60_000;
+}
+
 function withinEditWindow(createdAt: Date | string): boolean {
   return Date.now() - new Date(createdAt).getTime() <= editWindowMs;
 }
 
-function presentReview(row: ReviewRow) {
+type StoredMedia = { kind: UploadKind; publicId: string; resourceType: ResourceType; format: string; bytes: number };
+
+async function acceptMedia(res: Response, bookingId: string, items: z.infer<typeof mediaItem>[]): Promise<StoredMedia[] | null> {
+  const counts: Record<UploadKind, number> = { image: 0, video: 0, file: 0 };
+  const stored: StoredMedia[] = [];
+  for (const item of items) {
+    if (!item.publicId.startsWith(`reviews/${bookingId}/`) || item.publicId.includes('..')) {
+      res.status(422).json({ success: false, message: 'That file does not belong to this visit', code: 'MEDIA_INVALID' });
+      return null;
+    }
+    const kind = item.resourceType === 'image' ? 'image' : item.resourceType === 'video' ? 'video' : 'file';
+    counts[kind] += 1;
+    if (counts[kind] > mediaCaps[kind]) {
+      res.status(422).json({ success: false, message: mediaLimitMessage(kind), code: 'MEDIA_INVALID' });
+      return null;
+    }
+    if (!cloudinaryReady()) {
+      res.status(503).json({ success: false, message: 'File upload is not available right now', code: 'MEDIA_UNAVAILABLE' });
+      return null;
+    }
+    const confirmed = await confirmReviewUpload(item.publicId, item.resourceType).catch(() => null);
+    if (!confirmed || confirmed.bytes <= 0) {
+      res.status(422).json({ success: false, message: 'That file was not uploaded', code: 'MEDIA_INVALID' });
+      return null;
+    }
+    const checked = classifyUpload(contentTypeFor(kind, confirmed.format), confirmed.bytes);
+    if ('error' in checked) {
+      res.status(422).json({ success: false, message: checked.error, code: 'MEDIA_INVALID' });
+      return null;
+    }
+    stored.push({ kind, publicId: item.publicId, resourceType: item.resourceType, format: confirmed.format, bytes: confirmed.bytes });
+  }
+  return stored;
+}
+
+function contentTypeFor(kind: UploadKind, format: string): string {
+  if (kind === 'video') return format === 'webm' ? 'video/webm' : 'video/mp4';
+  if (kind === 'file') return 'application/pdf';
+  if (format === 'png') return 'image/png';
+  if (format === 'webp') return 'image/webp';
+  return 'image/jpeg';
+}
+
+async function saveMedia(db: Postgres, reviewId: string, items: StoredMedia[]): Promise<void> {
+  for (const item of items) {
+    await db.query(
+      `INSERT INTO booking_review_media(review_id, kind, public_id, resource_type, format, bytes)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [reviewId, item.kind, item.publicId, item.resourceType, item.format, item.bytes],
+    );
+  }
+}
+
+async function mediaByReview(db: Postgres, ids: string[]): Promise<Map<string, { kind: UploadKind; url: string }[]>> {
+  const map = new Map<string, { kind: UploadKind; url: string }[]>();
+  if (ids.length === 0) return map;
+  const rows = await db.query<MediaRow>(
+    `SELECT review_id, kind, public_id, resource_type, format FROM booking_review_media WHERE review_id = ANY($1::uuid[])`,
+    [ids],
+  );
+  for (const row of rows.rows) {
+    const url = reviewFileUrl(row.public_id, row.resource_type, row.format);
+    if (!url) continue;
+    const list = map.get(row.review_id) ?? [];
+    list.push({ kind: row.kind, url });
+    map.set(row.review_id, list);
+  }
+  return map;
+}
+
+function presentReview(row: ReviewRow, media: { kind: UploadKind; url: string }[] = []) {
   return {
     id: row.id,
     bookingId: row.booking_id,
@@ -318,5 +458,6 @@ function presentReview(row: ReviewRow) {
     createdAt: new Date(row.created_at).toISOString(),
     updatedAt: new Date(row.updated_at).toISOString(),
     moderationNote: row.moderation_note,
+    media,
   };
 }

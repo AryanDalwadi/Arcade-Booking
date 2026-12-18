@@ -146,6 +146,10 @@ export function BookingVisitPage() {
   const canMove = booking.status === 'CONFIRMED'
     && booking.paymentStatus === 'COMPLETED'
     && (staff || start - Date.now() >= cutoffHours * 3_600_000);
+  const canRate = user.id === booking.userId
+    && ['CONFIRMED', 'COMPLETED'].includes(booking.status)
+    && Number.isFinite(start)
+    && Date.now() >= start + booking.durationMinutes * 60_000;
 
   return (
     <div>
@@ -248,7 +252,7 @@ export function BookingVisitPage() {
           </div>
         )}
       </section>
-      {booking.status === 'COMPLETED' && user.id === booking.userId && (
+      {canRate && (
         <ReviewForm bookingId={booking.id} token={token} review={review} onSaved={load} />
       )}
       <section className="mt-6 text-sm">

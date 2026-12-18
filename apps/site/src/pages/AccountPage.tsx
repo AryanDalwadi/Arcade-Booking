@@ -8,6 +8,12 @@ import { payForBooking } from '../pay';
 import { type BookingBill } from './BookingDetail';
 import { RescheduleForm } from './RescheduleForm';
 
+function visitFinished(row: BookingRow) {
+  if (!['CONFIRMED', 'COMPLETED'].includes(row.status)) return false;
+  const start = Date.parse(row.startAt);
+  return Number.isFinite(start) && Date.now() >= start + row.durationMinutes * 60_000;
+}
+
 function canReschedule(row: BookingRow, staff: boolean, cutoffHours: number) {
   if (row.status !== 'CONFIRMED' || row.paymentStatus !== 'COMPLETED') return false;
   if (staff) return true;
@@ -265,7 +271,7 @@ export function AccountPage() {
                 {token && row.paymentStatus === 'COMPLETED' && (
                   <Link to={`/account/bookings/${row.id}#receipts`} className="rounded-full border border-mint px-4 py-2 text-sm font-semibold text-mint">Invoice</Link>
                 )}
-                {token && row.status === 'COMPLETED' && !reviews.has(row.id) && (
+                {token && visitFinished(row) && !reviews.has(row.id) && (
                   <Link to={`/account/bookings/${row.id}#review`} className="rounded-full border border-mint px-4 py-2 text-sm font-semibold text-mint">Rate this visit</Link>
                 )}
                 {token && reviews.has(row.id) && (

@@ -52,7 +52,17 @@ async function origin(status = 'COMPLETED') {
   const db = {
     query: vi.fn(async (sql: string, params: unknown[] = []) => {
       if (sql.includes('FROM bookings WHERE id')) {
-        return { rows: [{ id: bookingId, user_id: owner, status, venue_id: venueId, machine_id: null, package_code: 'CLASSIC' }] };
+        const ended = status === 'COMPLETED';
+        return { rows: [{
+          id: bookingId,
+          user_id: owner,
+          status,
+          venue_id: venueId,
+          machine_id: null,
+          package_code: 'CLASSIC',
+          start_at: new Date(Date.now() + (ended ? -2 : 2) * 60 * 60 * 1000).toISOString(),
+          duration_minutes: 60,
+        }] };
       }
       if (sql.includes('WHERE booking_id = $1')) {
         return { rows: reviews.filter((row) => row.booking_id === params[0]) };
@@ -64,7 +74,7 @@ async function origin(status = 'COMPLETED') {
           user_id: String(params[1]),
           rating: Number(params[2]),
           body: params[3] == null ? null : String(params[3]),
-          status: 'PENDING',
+          status: 'APPROVED',
           venue_id: params[4] == null ? null : String(params[4]),
           machine_id: params[5] == null ? null : String(params[5]),
           package_code: params[6] == null ? null : String(params[6]),
@@ -83,7 +93,7 @@ async function origin(status = 'COMPLETED') {
         if (!row) return { rows: [] };
         row.rating = Number(params[1]);
         row.body = params[2] == null ? null : String(params[2]);
-        row.status = 'PENDING';
+        row.status = 'APPROVED';
         row.moderation_note = null;
         row.moderated_at = null;
         row.moderated_by = null;
@@ -155,7 +165,7 @@ function customer(subject = owner) {
 }
 
 describe('booking reviews', () => {
-  it('rejects a review before the visit is completed and hides another customer', async () => {
+  it('rejects a review before the visit has finished and hides another customer', async () => {
     const { base } = await origin('CONFIRMED');
     const early = await fetch(`${base}/v1/bookings/${bookingId}/review`, {
       method: 'POST',
@@ -175,7 +185,7 @@ describe('booking reviews', () => {
     expect(await stranger.json()).toMatchObject({ code: 'REVIEW_NOT_FOUND' });
   });
 
-  it('keeps one review per booking and sends an edit back to pending', async () => {
+  it('keeps one review per booking and leaves an edit on the website', async () => {
     const { base } = await origin();
     const created = await fetch(`${base}/v1/bookings/${bookingId}/review`, {
       method: 'POST',
@@ -183,7 +193,7 @@ describe('booking reviews', () => {
       body: JSON.stringify({ rating: 5, body: 'Loved the party' }),
     });
     expect(created.status).toBe(201);
-    expect(await created.json()).toMatchObject({ data: { status: 'PENDING', displayName: 'Asha', rating: 5 } });
+    expect(await created.json()).toMatchObject({ data: { status: 'APPROVED', displayName: 'Asha', rating: 5 } });
 
     const duplicate = await fetch(`${base}/v1/bookings/${bookingId}/review`, {
       method: 'POST',
@@ -199,7 +209,7 @@ describe('booking reviews', () => {
       body: JSON.stringify({ rating: 4, body: 'Updated' }),
     });
     expect(edited.status).toBe(200);
-    expect(await edited.json()).toMatchObject({ data: { status: 'PENDING', rating: 4, body: 'Updated', moderationNote: null } });
+    expect(await edited.json()).toMatchObject({ data: { status: 'APPROVED', rating: 4, body: 'Updated', moderationNote: null } });
   });
 
   it('drops a hidden review from the public average', async () => {

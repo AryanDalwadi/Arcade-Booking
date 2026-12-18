@@ -15,6 +15,7 @@
     "@arcade/contracts": "file:../../packages/contracts",
     "@arcade/observability": "file:../../packages/observability",
     "@arcade/service-auth": "file:../../packages/service-auth",
+    "cloudinary": "^2.12.0",
     "dotenv": "^17.2.2",
     "express": "^5.1.0",
     "kafkajs": "^2.2.4",
