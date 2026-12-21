@@ -378,6 +378,9 @@ services:
         <<: *service-environment,
         PORT: "4107",
         DATABASE_URL: "postgres://analytics_app:${ANALYTICS_DB_PASSWORD:-analytics_local}@postgres:5432/analytics",
+        PAYMENT_DATABASE_URL: "postgres://analytics_app:${ANALYTICS_DB_PASSWORD:-analytics_local}@postgres:5432/payment",
+        BOOKING_DATABASE_URL: "postgres://analytics_app:${ANALYTICS_DB_PASSWORD:-analytics_local}@postgres:5432/booking",
+        CATALOG_DATABASE_URL: "postgres://analytics_app:${ANALYTICS_DB_PASSWORD:-analytics_local}@postgres:5432/catalog",
         ANALYTICS_PROJECTION: "memory",
         ANALYTICS_VENUE_ID: "arcade",
       }

@@ -93,6 +93,7 @@ function drawReceipt(pdf: Pdf, document: PdfDocument, snapshot: ReceiptSnapshot)
     pdf.fillColor(muted).text('Reason', left, y, { lineBreak: false });
     pdf.fillColor(ink).text(refundReasonLabel(snapshot.refundReason), left + 90, y, { lineBreak: false });
     y += 28;
+    y = drawTax(pdf, snapshot, left, width, y);
     y = drawTotal(pdf, left, width, y, 'Amount refunded', formatRupees(document.amountCents));
   }
 
@@ -139,6 +140,7 @@ function drawTable(
   if (snapshot.loyaltyCents > 0) {
     y = moneyRow(pdf, left, amountX, right, y, `Points ${snapshot.loyaltyPoints}`, formatRupees(-snapshot.loyaltyCents));
   }
+  y = drawTax(pdf, snapshot, left, width, y);
   y += 8;
   y = drawTotal(pdf, left, width, y, 'Amount collected', formatRupees(document.amountCents));
   const method = methodLabel(snapshot.method);
@@ -151,6 +153,38 @@ function drawTable(
     pdf.fontSize(10).fillColor(muted).text('Reference', left, y, { lineBreak: false });
     pdf.fillColor(ink).text(snapshot.reference, left + 90, y, { width: width - 90 });
     y = pdf.y + 8;
+  }
+  return y;
+}
+
+function taxPercent(bps?: number) {
+  if (typeof bps !== 'number' || !Number.isFinite(bps)) return '';
+  const percent = bps / 100;
+  return `${Number.isInteger(percent) ? percent.toFixed(0) : percent.toFixed(2)}%`;
+}
+
+function taxRateLabel(name: string, bps?: number) {
+  const percent = taxPercent(bps);
+  return percent ? `${name} ${percent}` : name;
+}
+
+function drawTax(pdf: Pdf, snapshot: ReceiptSnapshot, left: number, width: number, y: number): number {
+  if (!snapshot.tax) return y;
+  const amountX = left + 418;
+  const right = left + width;
+  pdf.fontSize(10).fillColor(ink).text('Test tax breakdown', left, y, { lineBreak: false });
+  y += 16;
+  pdf.fontSize(8).fillColor(muted).text('This is not a GST invoice.', left, y, { lineBreak: false });
+  y += 16;
+  y = moneyRow(pdf, left, amountX, right, y, 'Taxable amount', formatRupees(snapshot.tax.taxablePaise));
+  const gstRate = taxPercent(snapshot.tax.gstRateBps);
+  pdf.fontSize(8).fillColor(muted).text(`${gstRate ? `GST ${gstRate}` : 'GST'} applies to this taxable amount after discounts.`, left, y, { lineBreak: false });
+  y += 16;
+  if (snapshot.tax.intraState) {
+    y = moneyRow(pdf, left, amountX, right, y, taxRateLabel('CGST', snapshot.tax.cgstRateBps), formatRupees(snapshot.tax.cgstPaise));
+    y = moneyRow(pdf, left, amountX, right, y, taxRateLabel('SGST', snapshot.tax.sgstRateBps), formatRupees(snapshot.tax.sgstPaise));
+  } else {
+    y = moneyRow(pdf, left, amountX, right, y, taxRateLabel('IGST', snapshot.tax.igstRateBps), formatRupees(snapshot.tax.igstPaise));
   }
   return y;
 }

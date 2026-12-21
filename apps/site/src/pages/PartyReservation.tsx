@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import type { BookingRules, Inclusion, PackageTemplate, PartyAddonLine, PartyAvailability, PartyQuote, PartyType, Venue, VenueAddonOffer, VenuePackage } from '@arcade/contracts';
+import type { BookingRules, Inclusion, PackageTemplate, PartyAddonLine, PartyAvailability, PartyQuote, PartyType, TaxSnapshot, Venue, VenueAddonOffer, VenuePackage } from '@arcade/contracts';
 import { api } from '../api';
 import { useAuth } from '../auth';
 import { formatMoney } from '../money';
 import { payForBooking } from '../pay';
+import { TaxBreakdown, taxPercent, taxRateLabel } from '../components/TaxBreakdown';
 
 const gateway = import.meta.env.VITE_API_GATEWAY_URL || 'http://localhost:4000';
 const liveHoldIds = new Set<string>();
@@ -33,6 +34,8 @@ type PartyHold = {
   couponDiscountCents?: number;
   couponCode?: string | null;
   promotionName?: string | null;
+  payableBeforeTaxCents?: number;
+  taxSnapshot?: TaxSnapshot | null;
 };
 type AvailabilityDay = PartyAvailability['days'][number];
 
@@ -231,6 +234,7 @@ export function PartyReservation({ partyCode = '' }: { partyCode?: string }) {
           startAt: zonedStart(day, time, venue.timezone || 'Asia/Kolkata'),
           addons: chosenAddons,
           ...(couponCode ? { couponCode } : {}),
+          ...(token && redeemPoints > 0 ? { redeemPoints } : {}),
         }),
       }, token).then((next) => {
         if (cancelled) return;
@@ -246,12 +250,12 @@ export function PartyReservation({ partyCode = '' }: { partyCode?: string }) {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [venue, selected, day, time, guests, addonKey, token, couponCode]);
+  }, [venue, selected, day, time, guests, addonKey, token, couponCode, redeemPoints]);
 
-  const billGross = quote ? quote.amountCents + quote.loyaltyDiscountCents : 0;
+  const billGross = quote ? (quote.payableBeforeTaxCents ?? quote.amountCents) + quote.loyaltyDiscountCents : 0;
   const billPackage = quote?.packageCents ?? 0;
   useEffect(() => {
-    if (step !== 'review' || !token) {
+    if (!token) {
       setPointOffer(null);
       return;
     }
@@ -285,7 +289,12 @@ export function PartyReservation({ partyCode = '' }: { partyCode?: string }) {
     return () => {
       cancelled = true;
     };
-  }, [step, token, billGross, billPackage, selected, venue, addonKey, chosenAddons, quote]);
+  }, [token, billGross, billPackage, selected, venue, addonKey, chosenAddons, quote]);
+
+  useEffect(() => {
+    if (!usePoints || !pointOffer) return;
+    if (redeemPoints !== pointOffer.points) setRedeemPoints(pointOffer.points);
+  }, [usePoints, pointOffer, redeemPoints]);
 
   useEffect(() => {
     if (!selectedDay || !time) return;
@@ -443,8 +452,14 @@ export function PartyReservation({ partyCode = '' }: { partyCode?: string }) {
   }
 
   async function applyPoints(points: number) {
+    if (!selected || !venue || !day || !time || !token) return;
+    if (!hold) {
+      setRedeemPoints(points);
+      setUsePoints(points > 0);
+      setError('');
+      return;
+    }
     const current = hold;
-    if (!current || !selected || !venue || !day || !time || !token) return;
     setError('');
     setReserving(true);
     try {
@@ -474,8 +489,27 @@ export function PartyReservation({ partyCode = '' }: { partyCode?: string }) {
   }
 
   async function applyCoupon(code: string, force = false) {
+    if (!selected || !venue || !day || !time) return;
+    if (!hold) {
+      setError('');
+      setReserving(true);
+      try {
+        if (code) {
+          await api<PartyQuote>('/api/booking/party-quote', {
+            method: 'POST',
+            body: JSON.stringify(partyBody(redeemPoints, code)),
+          }, token);
+        }
+        setCouponCode(code);
+        setCouponDraft(code);
+      } catch (reason) {
+        setError(reason instanceof Error ? reason.message : 'That code could not be applied.');
+      } finally {
+        setReserving(false);
+      }
+      return;
+    }
     const current = hold;
-    if (!current || !selected || !venue || !day || !time) return;
     setError('');
     setReserving(true);
     try {
@@ -627,9 +661,8 @@ export function PartyReservation({ partyCode = '' }: { partyCode?: string }) {
 
   if (step === 'review' && selected && venue) {
     const end = minutesClock(clockMinutes(time) + selected.durationMinutes);
-    const grossCents = (hold?.amountCents ?? total) + (hold?.loyaltyDiscountCents ?? 0);
-    const rewardOff = usePoints ? pointOffer?.discountCents ?? hold?.loyaltyDiscountCents ?? 0 : 0;
-    const shownTotal = Math.max(1, grossCents - rewardOff);
+    const shownTotal = hold?.amountCents ?? quote?.amountCents ?? total;
+    const taxSnapshot = hold?.taxSnapshot ?? quote?.taxSnapshot ?? null;
     return (
       <section className="mx-auto max-w-5xl space-y-6">
         <BookingStepper current={step} canReach={canReach} onPick={(target) => void goTo(target)} />
@@ -655,7 +688,9 @@ export function PartyReservation({ partyCode = '' }: { partyCode?: string }) {
             <dt className="text-muted">Date</dt><dd className="font-semibold">{longDate(day)}</dd>
             <dt className="text-muted">Time</dt><dd className="font-semibold">{clockLabel(time)} - {clockLabel(end)}</dd>
             <dt className="text-muted">Party details</dt><dd className="font-semibold">{guests} x {selected.name}</dd>
-            {(hold?.lines ?? []).map((line) => (
+            <dt className="text-muted">Package</dt>
+            <dd>{formatMoney(quote?.packageCents ?? total, hold?.currency || selected.currency)}</dd>
+            {(hold?.lines ?? quote?.lines ?? []).map((line) => (
               <span key={`${line.addonId}:${line.name}`} className="contents">
                 <dt className="text-muted">{line.name}</dt>
                 <dd>{line.quantity} × {formatMoney(line.unitPriceCents, line.currency)} · {formatMoney(line.lineTotalCents, line.currency)}</dd>
@@ -706,10 +741,31 @@ export function PartyReservation({ partyCode = '' }: { partyCode?: string }) {
                 </dd>
               </span>
             )}
-            {usePoints && pointOffer && (
+            {(hold?.loyaltyDiscountCents ?? quote?.loyaltyDiscountCents ?? 0) > 0 && (
               <span className="contents">
                 <dt className="text-muted">Reward discount</dt>
-                <dd className="font-semibold text-mint">−{formatMoney(pointOffer.discountCents, hold?.currency || selected.currency)}</dd>
+                <dd className="font-semibold text-mint">−{formatMoney(hold?.loyaltyDiscountCents ?? quote?.loyaltyDiscountCents ?? 0, hold?.currency || selected.currency)}</dd>
+              </span>
+            )}
+            {taxSnapshot && (
+              <span className="contents">
+                <dt className="text-muted">Taxable amount</dt>
+                <dd>{formatMoney(taxSnapshot.taxablePaise, hold?.currency || selected.currency)}</dd>
+                <dt className="text-muted">GST</dt>
+                <dd>GST {taxPercent(taxSnapshot.gstRateBps)} applies to this taxable amount after discounts.</dd>
+                {taxSnapshot.intraState ? (
+                  <>
+                    <dt className="text-muted">{taxRateLabel('CGST', taxSnapshot.cgstRateBps)}</dt>
+                    <dd>{formatMoney(taxSnapshot.cgstPaise, hold?.currency || selected.currency)}</dd>
+                    <dt className="text-muted">{taxRateLabel('SGST', taxSnapshot.sgstRateBps)}</dt>
+                    <dd>{formatMoney(taxSnapshot.sgstPaise, hold?.currency || selected.currency)}</dd>
+                  </>
+                ) : (
+                  <>
+                    <dt className="text-muted">{taxRateLabel('IGST', taxSnapshot.igstRateBps)}</dt>
+                    <dd>{formatMoney(taxSnapshot.igstPaise, hold?.currency || selected.currency)}</dd>
+                  </>
+                )}
               </span>
             )}
             <dt className="text-muted">Total</dt>
@@ -1119,6 +1175,57 @@ export function PartyReservation({ partyCode = '' }: { partyCode?: string }) {
               <span>−{formatMoney(quote?.couponDiscountCents ?? 0, selected?.currency || 'INR')}</span>
             </div>
           )}
+          {showPartySize && (quote?.loyaltyDiscountCents ?? 0) > 0 && (
+            <div className="flex justify-between gap-3 text-mint">
+              <span>Reward points</span>
+              <span>−{formatMoney(quote?.loyaltyDiscountCents ?? 0, selected?.currency || 'INR')}</span>
+            </div>
+          )}
+          {showPartySize && step === 'extras' && (
+            <div className="space-y-3 border-t border-line pt-3">
+              <label className="block text-sm">
+                Coupon
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <input
+                    value={couponDraft}
+                    onChange={(event) => setCouponDraft(event.target.value.toUpperCase())}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') {
+                        event.preventDefault();
+                        void applyCoupon(couponDraft.trim());
+                      }
+                    }}
+                    placeholder="Code"
+                    className="min-w-0 flex-1 rounded-2xl border border-line bg-void px-3 py-2"
+                    autoComplete="off"
+                  />
+                  <button type="button" disabled={reserving} onClick={() => void applyCoupon(couponDraft.trim())} className="rounded-full border border-line px-4 py-2 text-sm">Apply</button>
+                  {couponCode && <button type="button" disabled={reserving} onClick={() => void applyCoupon('')} className="text-sm text-muted">Remove</button>}
+                </div>
+              </label>
+              {(quote?.publicOffers ?? []).map((offer) => (
+                <p key={offer.id} className="text-mint">{offer.name} · −{formatMoney(offer.discountCents, selected?.currency || 'INR')}</p>
+              ))}
+              {token && pointOffer && (
+                <label className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={usePoints}
+                    disabled={reserving}
+                    onChange={(event) => {
+                      const next = event.target.checked;
+                      setUsePoints(next);
+                      void applyPoints(next ? pointOffer.points : 0);
+                    }}
+                  />
+                  <span>Use {pointOffer.points} reward points (−{formatMoney(pointOffer.discountCents, selected?.currency || 'INR')})</span>
+                </label>
+              )}
+              {!token && <p className="text-sm text-muted">Sign in to use reward points.</p>}
+              {error && <p className="text-sm text-danger">{error}</p>}
+            </div>
+          )}
+          {showPartySize && <TaxBreakdown snapshot={quote?.taxSnapshot} currency={selected?.currency || 'INR'} />}
           <div className="flex justify-between font-display text-xl">
             <span>Total price</span>
             <span className="text-mint">{showPartySize && selected ? formatMoney(quote?.amountCents ?? total, selected.currency) : '—'}</span>

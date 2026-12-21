@@ -120,6 +120,7 @@ describe('booking ownership and pricing', () => {
       24000,
       'INR',
       10,
+      24000,
     ]);
   });
 

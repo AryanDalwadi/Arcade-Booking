@@ -18,6 +18,7 @@ import type { PayableBooking } from '../adapters/booking';
 import { Postgres } from '../adapters/postgres';
 import type { OrderGateway } from '../adapters/razorpay';
 import type { RequestWithRawBody } from '../http/app';
+import { feeRatesFromBooking, gatewayFeeEstimate } from '../domain/gatewayFee';
 
 type PaymentRow = {
   id: string;
@@ -35,6 +36,9 @@ type PaymentRow = {
   purpose?: string | null;
   reschedule_start_at?: Date | string | null;
   created_at?: Date | string | null;
+  gateway_fee_cents?: number | null;
+  gateway_tax_cents?: number | null;
+  gateway_fee_source?: string | null;
 };
 
 export type PaymentRouteOptions = {
@@ -52,7 +56,7 @@ export class SimulatedPaymentProvider {
   charge(outcome: 'SUCCEED' | 'FAIL') { return { succeeded: outcome === 'SUCCEED', reference: 'sim_' + randomUUID() }; }
 }
 
-function publicPayment(row: PaymentRow) {
+function publicPayment(row: PaymentRow, staff = false) {
   return {
     id: row.id,
     bookingId: row.booking_id,
@@ -67,6 +71,11 @@ function publicPayment(row: PaymentRow) {
     razorpayPaymentId: row.razorpay_payment_id ?? null,
     purpose: row.purpose ?? 'BOOKING',
     createdAt: row.created_at ? new Date(row.created_at).toISOString() : null,
+    ...(staff && row.gateway_fee_source === 'ESTIMATE' ? {
+      gatewayFeeCents: row.gateway_fee_cents ?? null,
+      gatewayTaxCents: row.gateway_tax_cents ?? null,
+      gatewayFeeSource: 'ESTIMATE',
+    } : {}),
   };
 }
 
@@ -239,12 +248,32 @@ async function paymentForOrder(db: Postgres, bookingId: string, orderId: string)
   return found.rows[0] ?? paymentForBooking(db, bookingId);
 }
 
+async function recordGatewayEstimate(db: Postgres, options: PaymentRouteOptions, payment: PaymentRow): Promise<void> {
+  if (!options.bookingServiceUrl || payment.gateway_fee_source) return;
+  const response = await fetch(`${options.bookingServiceUrl.replace(/\/$/, '')}/v1/bookings/${payment.booking_id}`, {
+    headers: { 'x-auth-subject': payment.booking_id, 'x-auth-roles': 'ADMIN' },
+    signal: AbortSignal.timeout(3_000),
+  }).catch(() => null);
+  if (!response?.ok) return;
+  const body = await response.json().catch(() => null) as { data?: unknown } | null;
+  const rates = feeRatesFromBooking(body?.data);
+  if (!rates) return;
+  const estimate = gatewayFeeEstimate(Number(payment.amount_cents), rates.feeBps, rates.taxBps);
+  await db.query(
+    `UPDATE payments
+     SET gateway_fee_cents=$2, gateway_tax_cents=$3, gateway_fee_source='ESTIMATE'
+     WHERE id=$1 AND gateway_fee_source IS NULL`,
+    [payment.id, estimate.feePaise, estimate.taxPaise],
+  );
+}
+
 async function settleBooking(
   db: Postgres,
   options: PaymentRouteOptions,
   payment: PaymentRow,
   status: 'COMPLETED' | 'FAILED',
 ): Promise<void> {
+  if (status === 'COMPLETED') await recordGatewayEstimate(db, options, payment).catch(() => undefined);
   if (!options.bookingServiceUrl) return;
   if (payment.purpose === 'RESCHEDULE' && payment.reschedule_start_at) {
     const response = await fetch(`${options.bookingServiceUrl.replace(/\/$/, '')}/v1/bookings/${payment.booking_id}/reschedule/settle`, {
@@ -663,7 +692,7 @@ export function paymentRoutes(db: Postgres, options: PaymentRouteOptions): Route
     if (!staff && rows.rows.length > 0 && visible.length === 0) {
       return res.status(403).json({ success: false, message: 'Payment not found', code: 'PAYMENT_FORBIDDEN' });
     }
-    return res.json({ success: true, data: visible.map(publicPayment) });
+    return res.json({ success: true, data: visible.map((row) => publicPayment(row, staff)) });
   });
   router.get('/refunds/by-booking/:bookingId', requireAnyRole('ADMIN', 'STAFF'), async (req, res) => {
     const rows = await db.query(
@@ -696,13 +725,13 @@ export function paymentRoutes(db: Postgres, options: PaymentRouteOptions): Route
     if (!staff && row.user_id !== auth.subject) {
       return res.status(403).json({ success: false, message: 'Payment not found', code: 'PAYMENT_FORBIDDEN' });
     }
-    return res.json({ success: true, data: publicPayment(row) });
+    return res.json({ success: true, data: publicPayment(row, staff) });
   });
 
   router.get('/payments/:id', requireAnyRole('ADMIN', 'STAFF'), async (req, res) => {
     const row = (await db.query<PaymentRow>('SELECT * FROM payments WHERE id=$1', [req.params.id])).rows[0];
     if (!row) return res.status(404).json({ success: false, message: 'Payment not found' });
-    return res.json({ success: true, data: publicPayment(row) });
+    return res.json({ success: true, data: publicPayment(row, true) });
   });
   router.get('/payments/:id/events', requireAnyRole('ADMIN', 'STAFF'), async (req, res) => {
     const rows = await db.query('SELECT * FROM payment_events WHERE payment_id=$1 ORDER BY created_at', [req.params.id]);

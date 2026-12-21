@@ -3,6 +3,8 @@ import { Link, useParams } from 'react-router-dom';
 import { api, gateway } from '../api';
 import { useAuth } from '../auth';
 import { formatMoney } from '../money';
+import { readTaxSnapshot, taxPercent, taxRateLabel } from '../components/TaxBreakdown';
+import type { TaxSnapshot } from '@arcade/contracts';
 import type { BookingBill } from './BookingDetail';
 
 type ReceiptDocument = {
@@ -12,6 +14,7 @@ type ReceiptDocument = {
   currency: string;
   issuedAt: string;
   paymentId: string | null;
+  tax?: TaxSnapshot | null;
 };
 
 type ReceiptBooking = Partial<BookingBill> & {
@@ -38,6 +41,8 @@ type ReceiptBooking = Partial<BookingBill> & {
   promotion_discount_cents?: number;
   loyaltyDiscountCents?: number;
   loyalty_discount_cents?: number;
+  taxSnapshot?: unknown;
+  tax_snapshot?: unknown;
   currency?: string;
   status?: string;
   venueId?: string | null;
@@ -83,6 +88,12 @@ export function ReceiptPage() {
   const promotionCents = Number(booking?.promotionDiscountCents ?? booking?.promotion_discount_cents ?? 0);
   const loyaltyCents = Number(booking?.loyaltyDiscountCents ?? booking?.loyalty_discount_cents ?? 0);
   const total = Number(booking?.amountCents ?? booking?.amount_cents ?? 0);
+  const taxSnapshot = document?.tax ?? readTaxSnapshot(booking?.taxSnapshot ?? booking?.tax_snapshot);
+  const refundShare = document?.tax
+    ? document.tax
+    : credit && taxSnapshot && total > 0
+      ? creditTaxShare(taxSnapshot, document?.amountCents ?? 0, total)
+      : taxSnapshot;
   const bookingNumber = booking?.bookingNumber ?? booking?.booking_number ?? booking?.id;
 
   async function download() {
@@ -179,6 +190,22 @@ export function ReceiptPage() {
             {promotionCents > 0 && <Row label="Promotion" value={formatMoney(-promotionCents, currency)} />}
             {couponCents > 0 && <Row label="Coupon" value={`${couponCode ?? 'Coupon'} ${formatMoney(-couponCents, currency)}`} />}
             {loyaltyCents > 0 && <Row label="Points" value={formatMoney(-loyaltyCents, currency)} />}
+            {refundShare && (
+              <>
+                <p className="pt-2 font-semibold">Test tax breakdown</p>
+                <p className="text-stone-500">This is not a GST invoice.</p>
+                <Row label="Taxable amount" value={formatMoney(refundShare.taxablePaise, currency)} />
+                <p className="text-stone-500">GST {taxPercent(refundShare.gstRateBps ?? taxSnapshot?.gstRateBps)} applies to this taxable amount after discounts.</p>
+                {refundShare.intraState ? (
+                  <>
+                    <Row label={taxRateLabel('CGST', refundShare.cgstRateBps ?? taxSnapshot?.cgstRateBps)} value={formatMoney(refundShare.cgstPaise, currency)} />
+                    <Row label={taxRateLabel('SGST', refundShare.sgstRateBps ?? taxSnapshot?.sgstRateBps)} value={formatMoney(refundShare.sgstPaise, currency)} />
+                  </>
+                ) : (
+                  <Row label={taxRateLabel('IGST', refundShare.igstRateBps ?? taxSnapshot?.igstRateBps)} value={formatMoney(refundShare.igstPaise, currency)} />
+                )}
+              </>
+            )}
             <Row label="Final amount" value={formatMoney(total, currency)} />
             <Row label={credit ? 'Amount owed' : 'This document'} value={formatMoney(document.amountCents, document.currency)} />
             {!credit && method && <Row label="Method" value={method} />}
@@ -188,6 +215,21 @@ export function ReceiptPage() {
       )}
     </div>
   );
+}
+
+function creditTaxShare(snapshot: TaxSnapshot, refundCents: number, bookingCents: number) {
+  if (bookingCents <= 0) return snapshot;
+  const taxPaise = Math.min(refundCents, Math.round(refundCents * snapshot.taxPaise / bookingCents));
+  const cgstPaise = snapshot.intraState ? Math.round(refundCents * snapshot.cgstPaise / bookingCents) : 0;
+  return {
+    ...snapshot,
+    taxablePaise: refundCents - taxPaise,
+    cgstPaise,
+    sgstPaise: snapshot.intraState ? taxPaise - cgstPaise : 0,
+    igstPaise: snapshot.intraState ? 0 : taxPaise,
+    taxPaise,
+    payablePaise: refundCents,
+  };
 }
 
 function Row(props: { label: string; value: string }) {

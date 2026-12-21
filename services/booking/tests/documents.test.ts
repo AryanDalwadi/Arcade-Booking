@@ -10,8 +10,8 @@ describe('booking numbers', () => {
   });
 
   it('pads the booking sequence and keeps later digits', () => {
-    expect(formatBookingNumber('2026-27', 1)).toBe('2026-27/001');
-    expect(formatBookingNumber('2026-27', 1000)).toBe('2026-27/1000');
+    expect(formatBookingNumber('2026-27', 1)).toBe('2026-27/0001');
+    expect(formatBookingNumber('2026-27', 10000)).toBe('2026-27/10000');
   });
 
   it('numbers bills and credit notes under the same booking', () => {

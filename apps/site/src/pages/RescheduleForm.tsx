@@ -3,6 +3,7 @@ import type { CheckoutOrder, PartyAvailability, VenueAddonOffer, VenuePackage } 
 import { api } from '../api';
 import { formatMoney } from '../money';
 import { payCheckout } from '../pay';
+import { TaxBreakdown } from '../components/TaxBreakdown';
 
 type Preview = {
   sameSlot: boolean;
@@ -31,6 +32,7 @@ type PriceDetail = {
   couponDiscountCents: number;
   loyaltyDiscountCents: number;
   totalCents: number;
+  taxSnapshot?: import('@arcade/contracts').TaxSnapshot | null;
 };
 
 type SaveResult = {
@@ -405,6 +407,11 @@ function PriceCard(props: { title: string; detail: PriceDetail; currency: string
           </div>
         ))}
       </dl>
+      {props.detail.taxSnapshot && (
+        <div className="mt-2 space-y-1">
+          <TaxBreakdown snapshot={props.detail.taxSnapshot} currency={props.currency} />
+        </div>
+      )}
       <p className="mt-2 flex justify-between border-t border-line pt-2 font-semibold">
         <span>Total</span>
         <span>{formatMoney(props.detail.totalCents, props.currency)}</span>

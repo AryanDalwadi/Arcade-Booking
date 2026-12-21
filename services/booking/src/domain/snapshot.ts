@@ -44,6 +44,22 @@ export type ReceiptSnapshot = {
   purpose: 'BOOKING' | 'RESCHEDULE' | null;
   relatedDocumentNumber: string | null;
   refundReason: string | null;
+  tax: ReceiptTax | null;
+};
+
+export type ReceiptTax = {
+  mode: 'EXCLUSIVE' | 'INCLUSIVE';
+  taxablePaise: number;
+  cgstPaise: number;
+  sgstPaise: number;
+  igstPaise: number;
+  taxPaise: number;
+  payablePaise: number;
+  intraState: boolean;
+  gstRateBps?: number;
+  cgstRateBps?: number;
+  sgstRateBps?: number;
+  igstRateBps?: number;
 };
 
 export class SnapshotError extends Error {
@@ -84,6 +100,7 @@ export type AssembleSnapshotInput = {
   relatedDocumentNumber: string | null;
   refundReason: string | null;
   strict: boolean;
+  tax?: ReceiptTax | null;
 };
 
 export function bookingCollectedCents(input: {
@@ -113,8 +130,9 @@ export function assembleSnapshot(input: AssembleSnapshotInput): ReceiptSnapshot 
     couponCents: input.couponCents,
     loyaltyCents: input.loyaltyCents,
   });
+  const expectedCollected = input.tax ? input.tax.payablePaise : expected;
   const checkAmount = input.strict && input.kind === 'BILL' && input.purpose !== 'RESCHEDULE' && input.packageCents > 0;
-  if (checkAmount && expected !== input.collectedCents) {
+  if (checkAmount && expectedCollected !== input.collectedCents) {
     throw new SnapshotError('AMOUNT_MISMATCH', 'Collected amount does not match the booking');
   }
   const lines: ReceiptLine[] = [];
@@ -160,6 +178,7 @@ export function assembleSnapshot(input: AssembleSnapshotInput): ReceiptSnapshot 
     purpose: input.purpose,
     relatedDocumentNumber: input.relatedDocumentNumber,
     refundReason: input.refundReason,
+    tax: input.tax ?? null,
   };
 }
 

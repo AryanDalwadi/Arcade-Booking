@@ -54,3 +54,8 @@ Other important admin features:
 - Dynamic pricing configuration.
 - Customer support ticket management.
 - Export reports to Excel/PDF.
+
+
+10 -  Multiple party to sell arcade booking and then GST structure and split payment with arcade owner and myself.
+11 - Card things with balance also add in this 
+12 - Gaming cafe thigns also add for slot and all other stuff

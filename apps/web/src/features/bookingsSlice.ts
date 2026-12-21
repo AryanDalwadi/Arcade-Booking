@@ -2,6 +2,7 @@ import { createAsyncThunk, createSlice } from '@reduxjs/toolkit';
 import type { ApiSuccess, Booking, CreateBookingRequest } from '@arcade/contracts';
 import { ApiError, api } from '../api';
 import { logout } from './authSlice';
+import { readTaxSnapshot } from '../components/TaxBreakdown';
 
 type BookingState = {
   bookings: BookingListItem[];
@@ -43,6 +44,7 @@ export type BookingListItem = Omit<Booking, 'machineId' | 'couponCode'> & {
   promotionDiscountCents: number;
   loyaltyPoints: number;
   loyaltyDiscountCents: number;
+  taxSnapshot?: import('@arcade/contracts').TaxSnapshot | null;
   addons?: BookingAddonLine[];
   cancellationId?: string | null;
   cancellationStatus?: string | null;
@@ -75,6 +77,8 @@ type BookingWire = Partial<BookingListItem> & {
   loyaltyPoints?: number;
   loyalty_discount_cents?: number;
   loyaltyDiscountCents?: number;
+  tax_snapshot?: unknown;
+  taxSnapshot?: unknown;
   addons?: BookingAddonLine[];
   booking_number?: string | null;
 };
@@ -110,6 +114,7 @@ function normalizeBooking(value: BookingWire): BookingListItem {
     promotionDiscountCents: Number(value.promotionDiscountCents ?? value.promotion_discount_cents ?? 0),
     loyaltyPoints: Number(value.loyaltyPoints ?? value.loyalty_points ?? 0),
     loyaltyDiscountCents: Number(value.loyaltyDiscountCents ?? value.loyalty_discount_cents ?? 0),
+    taxSnapshot: readTaxSnapshot(value.taxSnapshot ?? value.tax_snapshot),
     createdAt: new Date(String(value.createdAt ?? value.created_at)).toISOString(),
     addons: Array.isArray(value.addons) ? value.addons : [],
     cancellationId: textOrNull(value.cancellationId),

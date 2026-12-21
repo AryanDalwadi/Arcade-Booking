@@ -13,7 +13,7 @@ export function formatSequence(sequence: number, width: number): string {
 }
 
 export function formatBookingNumber(year: string, sequence: number): string {
-  return `${year}/${formatSequence(sequence, 3)}`;
+  return `${year}/${formatSequence(sequence, 4)}`;
 }
 
 export function formatDocumentNumber(bookingNumber: string, kind: 'BILL' | 'CREDIT_NOTE', sequence: number): string {

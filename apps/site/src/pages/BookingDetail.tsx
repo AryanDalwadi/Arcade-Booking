@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { formatMoney } from '../money';
+import { TaxBreakdown, readTaxSnapshot } from '../components/TaxBreakdown';
+import type { TaxSnapshot } from '@arcade/contracts';
 
 export type BookingBill = {
   id: string;
@@ -17,6 +19,7 @@ export type BookingBill = {
   promotionDiscountCents: number;
   loyaltyPoints: number;
   loyaltyDiscountCents: number;
+  taxSnapshot?: TaxSnapshot | null;
   addons: Array<{
     name: string;
     quantity: number;
@@ -101,6 +104,11 @@ export function BookingDetail(props: { booking: BookingBill; token: string; view
           {booking.loyaltyPoints > 0 && <Row label="Points used" value={`${booking.loyaltyPoints} points`} money={money(-booking.loyaltyDiscountCents)} />}
           {earned != null && <Row label="Reward earned" value={earned > 0 ? `${earned} points` : 'No points earned on this booking'} />}
           {props.viewerId !== booking.userId && <Row label="Reward earned" value="These points are on the customer account." />}
+          {booking.taxSnapshot && (
+            <div className="px-3 py-2">
+              <TaxBreakdown snapshot={booking.taxSnapshot} currency={booking.currency} />
+            </div>
+          )}
           <Row label="Total" value="" money={money(booking.amountCents)} />
         </dl>
       </section>

@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api } from '../api';
+import { api, gateway } from '../api';
 import { useAuth } from '../auth';
 import { formatMoney } from '../money';
 import { ListPager, useListPage } from '../Pager';
 import { payForBooking } from '../pay';
 import { type BookingBill } from './BookingDetail';
+import { readTaxSnapshot } from '../components/TaxBreakdown';
 import { RescheduleForm } from './RescheduleForm';
 
 function visitFinished(row: BookingRow) {
@@ -67,6 +68,7 @@ export function AccountPage() {
   const [savingCancel, setSavingCancel] = useState(false);
   const [notice, setNotice] = useState('');
   const [reviews, setReviews] = useState<Map<string, number>>(new Map());
+  const [downloading, setDownloading] = useState('');
   const staff = Boolean(user?.roles.includes('ADMIN') || user?.roles.includes('STAFF'));
 
   useEffect(() => {
@@ -93,6 +95,35 @@ export function AccountPage() {
       .then((items) => setReviews(new Map(items.map((item) => [item.bookingId, item.rating]))))
       .catch(() => setReviews(new Map()));
   }, [token, rows]);
+
+  async function downloadInvoice(bookingId: string) {
+    if (!token) return;
+    setDownloading(bookingId);
+    setError('');
+    try {
+      const documents = await api<Array<{ documentNumber: string; kind: string }>>(`/api/booking/bookings/${bookingId}/documents`, {}, token);
+      const bill = [...documents].reverse().find((document) => document.kind === 'BILL') ?? documents.at(-1);
+      if (!bill) throw new Error('Invoice is not available');
+      const response = await fetch(`${gateway}/api/booking/bookings/${bookingId}/documents/${encodeURIComponent(bill.documentNumber)}.pdf`, {
+        headers: { authorization: `Bearer ${token}` },
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => null) as { message?: string } | null;
+        throw new Error(body?.message || 'Invoice is not available');
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const link = window.document.createElement('a');
+      link.href = url;
+      link.download = `${bill.documentNumber.replaceAll('/', '-')}.pdf`;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Invoice is not available');
+    } finally {
+      setDownloading('');
+    }
+  }
 
   async function pay(id: string) {
     if (!token) return;
@@ -269,7 +300,14 @@ export function AccountPage() {
                   <Link to={`/account/bookings/${row.id}`} className="rounded-full border border-line px-4 py-2 text-sm">Details</Link>
                 )}
                 {token && row.paymentStatus === 'COMPLETED' && (
-                  <Link to={`/account/bookings/${row.id}#receipts`} className="rounded-full border border-mint px-4 py-2 text-sm font-semibold text-mint">Invoice</Link>
+                  <button
+                    type="button"
+                    disabled={downloading === row.id}
+                    onClick={() => void downloadInvoice(row.id)}
+                    className="rounded-full border border-mint px-4 py-2 text-sm font-semibold text-mint"
+                  >
+                    {downloading === row.id ? 'Downloading…' : 'Download invoice'}
+                  </button>
                 )}
                 {token && visitFinished(row) && !reviews.has(row.id) && (
                   <Link to={`/account/bookings/${row.id}#review`} className="rounded-full border border-mint px-4 py-2 text-sm font-semibold text-mint">Rate this visit</Link>
@@ -370,6 +408,7 @@ function normalize(row: Record<string, unknown>): BookingRow {
     promotionDiscountCents: Number(read('promotionDiscountCents', 'promotion_discount_cents') ?? 0),
     loyaltyPoints: Number(read('loyaltyPoints', 'loyalty_points') ?? 0),
     loyaltyDiscountCents: Number(read('loyaltyDiscountCents', 'loyalty_discount_cents') ?? 0),
+    taxSnapshot: readTaxSnapshot(read('taxSnapshot', 'tax_snapshot')),
     currency: String(row.currency),
     status: String(row.status),
     paymentStatus: read('paymentStatus', 'payment_status') ? String(read('paymentStatus', 'payment_status')) : undefined,
