@@ -45,3 +45,25 @@ SELECT format('GRANT ALL PRIVILEGES ON DATABASE %I TO %I', :'database', :'owner'
 SQL
 done
 IFS="$old_ifs"
+
+# Analytics revenue reads payment, booking, and venue rows. The analytics role
+# can connect and select; it is not the owner of those databases.
+if printf '%s' "$entries" | grep -q 'analytics:analytics_app:'; then
+  psql --username "$POSTGRES_USER" --dbname postgres --set=ON_ERROR_STOP=1 <<'SQL'
+GRANT CONNECT ON DATABASE payment TO analytics_app;
+GRANT CONNECT ON DATABASE booking TO analytics_app;
+GRANT CONNECT ON DATABASE catalog TO analytics_app;
+SQL
+  psql --username "$POSTGRES_USER" --dbname payment --set=ON_ERROR_STOP=1 <<'SQL'
+GRANT USAGE ON SCHEMA public TO analytics_app;
+GRANT SELECT ON payments, payment_events, refunds TO analytics_app;
+SQL
+  psql --username "$POSTGRES_USER" --dbname booking --set=ON_ERROR_STOP=1 <<'SQL'
+GRANT USAGE ON SCHEMA public TO analytics_app;
+GRANT SELECT ON bookings, booking_addons, booking_documents TO analytics_app;
+SQL
+  psql --username "$POSTGRES_USER" --dbname catalog --set=ON_ERROR_STOP=1 <<'SQL'
+GRANT USAGE ON SCHEMA public TO analytics_app;
+GRANT SELECT ON venues TO analytics_app;
+SQL
+fi

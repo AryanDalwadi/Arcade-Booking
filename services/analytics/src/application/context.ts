@@ -5,6 +5,8 @@ import { Postgres } from '../adapters/postgres';
 import { applyInventoryReserved } from '../projection/apply';
 import { utcDay } from '../projection/keys';
 import type { MemoryProjectionStore } from '../projection/memory-store';
+import { RevenueQueryError } from '../domain/revenue';
+import { loadRevenueReport, loadRevenueTransactions, type RevenueSources } from './revenue';
 
 export async function handleEvent(
   db: Postgres,
@@ -47,8 +49,41 @@ export function analyticsRoutes(
   db: Postgres,
   projection?: MemoryProjectionStore | null,
   venueId = 'arcade',
+  revenue?: RevenueSources,
 ): Router {
   const router = Router();
+  router.get('/revenue/transactions', requireAnyRole('ADMIN', 'STAFF'), async (req, res) => {
+    if (!revenue) {
+      res.status(503).json({ success: false, message: 'Revenue sources are unavailable', code: 'REVENUE_UNAVAILABLE' });
+      return;
+    }
+    try {
+      const data = await loadRevenueTransactions(revenue, req.query as Record<string, unknown>);
+      res.json({ success: true, data });
+    } catch (error) {
+      if (error instanceof RevenueQueryError) {
+        res.status(400).json({ success: false, message: error.message, code: 'VALIDATION_ERROR' });
+        return;
+      }
+      res.status(503).json({ success: false, message: 'Revenue sources are unavailable', code: 'REVENUE_UNAVAILABLE' });
+    }
+  });
+  router.get('/revenue', requireAnyRole('ADMIN', 'STAFF'), async (req, res) => {
+    if (!revenue) {
+      res.status(503).json({ success: false, message: 'Revenue sources are unavailable', code: 'REVENUE_UNAVAILABLE' });
+      return;
+    }
+    try {
+      const data = await loadRevenueReport(revenue, req.query as Record<string, unknown>);
+      res.json({ success: true, data });
+    } catch (error) {
+      if (error instanceof RevenueQueryError) {
+        res.status(400).json({ success: false, message: error.message, code: 'VALIDATION_ERROR' });
+        return;
+      }
+      res.status(503).json({ success: false, message: 'Revenue sources are unavailable', code: 'REVENUE_UNAVAILABLE' });
+    }
+  });
   router.get('/loyalty', requireAnyRole('ADMIN', 'STAFF'), async (_req, res) => {
     res.json({
       success: true,

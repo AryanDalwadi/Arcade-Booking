@@ -90,4 +90,44 @@ describe('receipt pdf', () => {
     expect(text).not.toContain('GST');
     expect(bill).toEqual(before);
   });
+
+  it('prints the test tax breakdown without calling the bill a tax invoice', async () => {
+    const snapshot = assembleSnapshot({
+      ...party(),
+      packageCents: 550000,
+      bookingAmountCents: 649000,
+      collectedCents: 649000,
+      tax: {
+        mode: 'EXCLUSIVE',
+        taxablePaise: 550000,
+        cgstPaise: 49500,
+        sgstPaise: 49500,
+        igstPaise: 0,
+        taxPaise: 99000,
+        payablePaise: 649000,
+        intraState: true,
+        gstRateBps: 1800,
+        cgstRateBps: 900,
+        sgstRateBps: 900,
+        igstRateBps: 1800,
+      },
+    });
+    const body = await renderReceiptPdf({
+      documentNumber: '2026-27/001/BILL02',
+      kind: 'BILL',
+      issuedAt: '2026-12-16T10:00:00.000Z',
+      amountCents: 649000,
+      currency: 'INR',
+    }, snapshot);
+    const text = pdfText(body);
+    expect(text).toContain('CGST');
+    expect(text).toContain('SGST');
+    expect(text).toContain('9%');
+    expect(text).toContain('18%');
+    expect(text).toContain('Rs 495.00');
+    expect(text).toContain('Rs 6,490.00');
+    expect(text).not.toContain('GSTIN');
+    expect(text).not.toContain('HSN');
+    expect(text).not.toContain('Tax invoice');
+  });
 });

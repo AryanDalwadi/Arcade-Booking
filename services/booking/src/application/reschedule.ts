@@ -14,6 +14,9 @@ import { applyStoredLoyalty, withinRescheduleCutoff, type PriceLine } from '../d
 import { quoteAddons, type AddonOfferInput, type AddonSelection, type QuotedAddonLine } from './partyAddons';
 import { reservedAddonQuantities, reservedChoiceQuantities } from './context';
 import { priceBooking, replaceConfirmedOffers, sendOfferError } from './offers';
+import { quoteBookingTax, saveBookingTax, sendTaxError } from './taxQuote';
+import { readTaxSnapshot } from '../domain/tax';
+import type { TaxSnapshot } from '@arcade/contracts';
 
 type Deps = {
   db: Postgres;
@@ -245,6 +248,11 @@ type PriceDetail = {
   couponDiscountCents: number;
   loyaltyDiscountCents: number;
   totalCents: number;
+  taxableCents?: number | null;
+  cgstCents?: number | null;
+  sgstCents?: number | null;
+  igstCents?: number | null;
+  taxSnapshot?: TaxSnapshot | null;
 };
 
 async function prepare(deps: Deps, req: Request, res: Response, staffSettle = false): Promise<Built | null> {
@@ -332,7 +340,14 @@ async function prepare(deps: Deps, req: Request, res: Response, staffSettle = fa
     loyaltyPoints: Number(row.loyalty_points ?? 0),
     stackWithLoyalty: priced.stackWithLoyalty,
   });
-  const amountCents = loyalty.payableCents;
+  let taxed;
+  try {
+    taxed = await quoteBookingTax(deps.parties, loyalty.payableCents);
+  } catch (error) {
+    if (!sendTaxError(res, error)) throw error;
+    return null;
+  }
+  const amountCents = taxed.payablePaise;
   const currentAmount = Number(row.amount_cents);
   const slotFree = party
     ? !(await partyTaken(deps.db, row, nextStart, durationMinutes))
@@ -346,6 +361,11 @@ async function prepare(deps: Deps, req: Request, res: Response, staffSettle = fa
     couponDiscountCents: priced.couponDiscountCents,
     loyaltyDiscountCents: loyalty.loyaltyDiscountCents,
     totalCents: amountCents,
+    taxableCents: taxed.snapshot?.taxablePaise ?? null,
+    cgstCents: taxed.snapshot?.cgstPaise ?? null,
+    sgstCents: taxed.snapshot?.sgstPaise ?? null,
+    igstCents: taxed.snapshot?.igstPaise ?? null,
+    taxSnapshot: taxed.snapshot,
   };
   const preview: Preview = {
     eligible: true,
@@ -425,6 +445,11 @@ function blankDetail(row: Record<string, unknown>): PriceDetail {
     couponDiscountCents: Number(row.coupon_discount_cents ?? 0),
     loyaltyDiscountCents: Number(row.loyalty_discount_cents ?? 0),
     totalCents: Number(row.amount_cents),
+    taxSnapshot: readTaxSnapshot(row.tax_snapshot),
+    taxableCents: readTaxSnapshot(row.tax_snapshot)?.taxablePaise ?? null,
+    cgstCents: readTaxSnapshot(row.tax_snapshot)?.cgstPaise ?? null,
+    sgstCents: readTaxSnapshot(row.tax_snapshot)?.sgstPaise ?? null,
+    igstCents: readTaxSnapshot(row.tax_snapshot)?.igstPaise ?? null,
   };
 }
 
@@ -437,12 +462,18 @@ async function bookingDetail(deps: Deps, row: Record<string, unknown>): Promise<
   const storedPackage = Number(row.package_cents ?? 0);
   const packageCents = storedPackage > 0
     ? storedPackage
-    : Number(row.amount_cents) + Number(row.loyalty_discount_cents ?? 0) + Number(row.promotion_discount_cents ?? 0) + Number(row.coupon_discount_cents ?? 0) - addonCents;
+    : preTaxCash(row) + Number(row.loyalty_discount_cents ?? 0) + Number(row.promotion_discount_cents ?? 0) + Number(row.coupon_discount_cents ?? 0) - addonCents;
   return {
     ...blankDetail(row),
     packageCents: Math.max(0, packageCents),
     addonCents,
   };
+}
+
+function preTaxCash(row: Record<string, unknown>): number {
+  const snapshot = readTaxSnapshot(row.tax_snapshot);
+  if (!snapshot) return Number(row.amount_cents);
+  return snapshot.mode === 'INCLUSIVE' ? snapshot.payablePaise : snapshot.taxablePaise;
 }
 
 function priceReasons(current: PriceDetail, next: PriceDetail, couponMessage: string | null) {
@@ -637,7 +668,7 @@ async function linesFor(deps: Deps, row: Record<string, unknown>): Promise<Price
   const storedPackage = Number(row.package_cents ?? 0);
   const packageCents = storedPackage > 0
     ? storedPackage
-    : Number(row.amount_cents) + Number(row.loyalty_discount_cents ?? 0) + Number(row.promotion_discount_cents ?? 0) + Number(row.coupon_discount_cents ?? 0) - addonCents;
+    : preTaxCash(row) + Number(row.loyalty_discount_cents ?? 0) + Number(row.promotion_discount_cents ?? 0) + Number(row.coupon_discount_cents ?? 0) - addonCents;
   const packageId = row.package_code ? String(row.package_code) : String(row.machine_id);
   return [
     { kind: 'PACKAGE', id: packageId, amountCents: Math.max(0, packageCents) },
@@ -803,11 +834,13 @@ async function commitMove(deps: Deps, built: Built, holdId?: string) {
       loyaltyPoints: Number(built.row.loyalty_points ?? 0),
       stackWithLoyalty: priced.stackWithLoyalty,
     });
-    if (checked.payableCents !== preview.amountCents) {
+    const taxed = await quoteBookingTax(deps.parties, checked.payableCents);
+    if (taxed.payablePaise !== preview.amountCents) {
       const changed = new Error('The price changed');
       (changed as Error & { code?: string }).code = 'RESCHEDULE_CHANGED';
       throw changed;
     }
+    await saveBookingTax(client, String(built.row.id), taxed);
     await client.query(
       `UPDATE bookings SET promotion_id=$2, coupon_code=$3, promotion_discount_cents=$4, coupon_discount_cents=$5 WHERE id=$1`,
       [built.row.id, priced.promotion?.id ?? null, priced.coupon?.code ?? null, priced.promotionDiscountCents, priced.couponDiscountCents],

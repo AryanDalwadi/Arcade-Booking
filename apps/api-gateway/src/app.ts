@@ -84,10 +84,17 @@ export function createApp(
       : adminOnly(request, response, next));
   app.use('/api/identity/menus', staffOrAdmin);
   app.use('/api/identity/menu-rights', staffOrAdmin);
-  app.use('/api/catalog', (request, response, next) =>
-    ['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method)
+  app.use('/api/catalog', (request, response, next) => {
+    const path = request.path.startsWith('/api/catalog')
+      ? request.path.slice('/api/catalog'.length) || '/'
+      : request.path;
+    if (path === '/tax-settings' || path.startsWith('/tax-settings/')) {
+      return staffOrAdmin(request, response, next);
+    }
+    return ['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method)
       ? staffOrAdmin(request, response, next)
-      : next());
+      : next();
+  });
   app.use('/api/payment', (request, response, next) => {
     const path = request.path.startsWith('/api/payment')
       ? request.path.slice('/api/payment'.length) || '/'

@@ -359,6 +359,50 @@ export const partyAddonLineSchema = z.object({
   lineTotalCents: z.number().int().nonnegative(),
   currency: z.string().length(3),
 });
+export const taxModeSchema = z.enum(['EXCLUSIVE', 'INCLUSIVE']);
+
+const taxRateBpsSchema = z.number().int().min(0).max(10000);
+
+export const taxSettingsSchema = z.object({
+  enabled: z.boolean(),
+  gstRateBps: taxRateBpsSchema,
+  cgstRateBps: taxRateBpsSchema,
+  sgstRateBps: taxRateBpsSchema,
+  igstRateBps: taxRateBpsSchema,
+  mode: taxModeSchema,
+  supplierState: z.string().trim().min(1).max(80),
+  placeOfSupplyState: z.string().trim().min(1).max(80),
+  effectiveDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  gatewayFeeBps: taxRateBpsSchema,
+  gatewayTaxBps: taxRateBpsSchema,
+}).superRefine((value, ctx) => {
+  if (value.cgstRateBps + value.sgstRateBps !== value.gstRateBps) {
+    ctx.addIssue({ code: 'custom', message: 'CGST plus SGST must equal the GST rate', path: ['cgstRateBps'] });
+  }
+  if (value.igstRateBps !== value.gstRateBps) {
+    ctx.addIssue({ code: 'custom', message: 'IGST must equal the GST rate', path: ['igstRateBps'] });
+  }
+});
+
+export const taxSnapshotSchema = z.object({
+  mode: taxModeSchema,
+  gstRateBps: taxRateBpsSchema,
+  cgstRateBps: taxRateBpsSchema,
+  sgstRateBps: taxRateBpsSchema,
+  igstRateBps: taxRateBpsSchema,
+  supplierState: z.string(),
+  placeOfSupplyState: z.string(),
+  intraState: z.boolean(),
+  taxablePaise: z.number().int().nonnegative(),
+  cgstPaise: z.number().int(),
+  sgstPaise: z.number().int(),
+  igstPaise: z.number().int(),
+  taxPaise: z.number().int(),
+  payablePaise: z.number().int().nonnegative(),
+  gatewayFeeBps: taxRateBpsSchema,
+  gatewayTaxBps: taxRateBpsSchema,
+});
+
 export const partyQuoteSchema = z.object({
   packageCents: z.number().int().nonnegative(),
   lines: z.array(partyAddonLineSchema),
@@ -374,6 +418,12 @@ export const partyQuoteSchema = z.object({
     discountCents: z.number().int().nonnegative(),
   })).optional(),
   loyaltyDiscountCents: z.number().int().nonnegative().default(0),
+  payableBeforeTaxCents: z.number().int().nonnegative().optional(),
+  taxableCents: z.number().int().nonnegative().nullable().optional(),
+  cgstCents: z.number().int().nullable().optional(),
+  sgstCents: z.number().int().nullable().optional(),
+  igstCents: z.number().int().nullable().optional(),
+  taxSnapshot: taxSnapshotSchema.nullable().optional(),
   currency: z.string().length(3),
   offers: z.array(z.object({
     addonId: z.uuid(),
@@ -462,6 +512,9 @@ export type PartyAddonLine = z.infer<typeof partyAddonLineSchema>;
 export type PartyQuote = z.infer<typeof partyQuoteSchema>;
 export type CreateVenueBlackout = z.infer<typeof createVenueBlackoutSchema>;
 export type BookingRules = z.infer<typeof bookingRulesSchema>;
+export type TaxMode = z.infer<typeof taxModeSchema>;
+export type TaxSettings = z.infer<typeof taxSettingsSchema>;
+export type TaxSnapshot = z.infer<typeof taxSnapshotSchema>;
 export type PartySlotAvailabilityState = z.infer<typeof partySlotAvailabilityStateSchema>;
 export type PartyDayAvailabilityState = z.infer<typeof partyDayAvailabilityStateSchema>;
 export type PartyAvailability = z.infer<typeof partyAvailabilitySchema>;

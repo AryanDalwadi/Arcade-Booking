@@ -3,6 +3,7 @@ import {
   machineQuoteSchema,
   partyRoomSchema,
   bookingRulesSchema,
+  taxSettingsSchema,
   venueBlackoutSchema,
   venueHourSchema,
   venueAddonOfferSchema,
@@ -10,6 +11,7 @@ import {
   venueSchema,
   type ApiSuccess,
   type BookingRules,
+  type TaxSettings,
   type MachineQuote,
   type PartyRoom,
   type Venue,
@@ -30,6 +32,7 @@ export interface PartyCatalog {
   blackouts(venueId: string): Promise<VenueBlackout[]>;
   rooms(venueId: string): Promise<PartyRoom[]>;
   rules(): Promise<BookingRules>;
+  taxSettings(): Promise<TaxSettings>;
   venueAddons(venueId: string): Promise<VenueAddonOffer[]>;
 }
 
@@ -73,6 +76,10 @@ export class CatalogClient implements QuoteProvider {
 
   rules() {
     return this.read('/v1/booking-rules', bookingRulesSchema);
+  }
+
+  taxSettings() {
+    return this.read('/v1/tax-settings', taxSettingsSchema);
   }
 
   private async read<T>(path: string, schema: z.ZodType<T>): Promise<T> {

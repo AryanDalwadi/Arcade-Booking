@@ -53,9 +53,19 @@ export function Modal({
         className={`relative z-10 flex max-h-[calc(100vh-2rem)] w-full flex-col ${wider ? 'max-w-5xl' : wide ? 'max-w-3xl' : 'max-w-lg'} rounded-lg border border-line bg-panel p-5 shadow-xl`}
         onClick={(event) => event.stopPropagation()}
       >
-        <header className="mb-4 shrink-0">
-          <h2 id="modal-title" className="m-0 text-lg font-semibold text-white">{title}</h2>
-          {subtitle && <p className="mt-1 mb-0 text-xs text-muted">{subtitle}</p>}
+        <header className="mb-4 flex shrink-0 items-start justify-between gap-4">
+          <div>
+            <h2 id="modal-title" className="m-0 text-lg font-semibold text-white">{title}</h2>
+            {subtitle && <p className="mt-1 mb-0 text-xs text-muted">{subtitle}</p>}
+          </div>
+          <button
+            type="button"
+            className="rounded border border-line bg-input px-2.5 py-1 text-lg leading-none text-white transition hover:border-mint"
+            aria-label="Close"
+            onClick={onClose}
+          >
+            ×
+          </button>
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto pr-1">{children}</div>
         {footer && <footer className="mt-5 flex shrink-0 flex-wrap justify-end gap-3">{footer}</footer>}

@@ -5,8 +5,10 @@ import {
   SnapshotError,
   type ReceiptLine,
   type ReceiptSnapshot,
+  type ReceiptTax,
   type ReceiptVenue,
 } from '../domain/snapshot';
+import { readTaxSnapshot, refundTaxShare } from '../domain/tax';
 export type DocumentSources = {
   catalogUrl: string;
   identityUrl: string;
@@ -45,6 +47,7 @@ type BookingRow = {
   loyalty_points: number | null;
   loyalty_discount_cents: number | null;
   currency: string;
+  tax_snapshot: unknown;
 };
 
 type AddonRow = { name: string; quantity: number; unit_price_cents: number; line_total_cents: number };
@@ -66,7 +69,8 @@ export async function loadReceiptSnapshot(db: Postgres, sources: DocumentSources
   const booking = (await db.query<BookingRow>(
     `SELECT id, user_id, booking_number, start_at, duration_minutes, guest_count, package_code,
             machine_id, venue_id, amount_cents, package_cents, promotion_discount_cents,
-            coupon_discount_cents, coupon_code, promotion_id, loyalty_points, loyalty_discount_cents, currency
+            coupon_discount_cents, coupon_code, promotion_id, loyalty_points, loyalty_discount_cents, currency,
+            tax_snapshot
      FROM bookings WHERE id=$1`,
     [input.bookingId],
   )).rows[0];
@@ -141,7 +145,44 @@ export async function loadReceiptSnapshot(db: Postgres, sources: DocumentSources
     relatedDocumentNumber: related,
     refundReason: input.refundReason ?? refund?.reason ?? null,
     strict: input.strict,
+    tax: receiptTax(booking, input),
   });
+}
+
+function receiptTax(booking: BookingRow, input: SnapshotRequest): ReceiptTax | null {
+  const saved = readTaxSnapshot(booking.tax_snapshot);
+  if (!saved) return null;
+  if (input.kind !== 'CREDIT_NOTE') {
+    return {
+      mode: saved.mode,
+      taxablePaise: saved.taxablePaise,
+      cgstPaise: saved.cgstPaise,
+      sgstPaise: saved.sgstPaise,
+      igstPaise: saved.igstPaise,
+      taxPaise: saved.taxPaise,
+      payablePaise: saved.payablePaise,
+      intraState: saved.intraState,
+      gstRateBps: saved.gstRateBps,
+      cgstRateBps: saved.cgstRateBps,
+      sgstRateBps: saved.sgstRateBps,
+      igstRateBps: saved.igstRateBps,
+    };
+  }
+  const share = refundTaxShare(saved, input.amountCents, Number(booking.amount_cents));
+  return {
+    mode: saved.mode,
+    taxablePaise: share.taxablePaise,
+    cgstPaise: share.cgstPaise,
+    sgstPaise: share.sgstPaise,
+    igstPaise: share.igstPaise,
+    taxPaise: share.taxPaise,
+    payablePaise: input.amountCents,
+    intraState: saved.intraState,
+    gstRateBps: saved.gstRateBps,
+    cgstRateBps: saved.cgstRateBps,
+    sgstRateBps: saved.sgstRateBps,
+    igstRateBps: saved.igstRateBps,
+  };
 }
 
 export async function ensureDocumentSnapshot(
@@ -150,7 +191,7 @@ export async function ensureDocumentSnapshot(
   row: Record<string, unknown>,
 ): Promise<ReceiptSnapshot> {
   const stored = readStoredSnapshot(row.snapshot);
-  if (stored) return stored;
+  if (stored) return enrichStoredTaxRates(db, row, stored);
   const snapshot = await loadReceiptSnapshot(db, sources, {
     bookingId: String(row.booking_id ?? row.bookingId),
     kind: String(row.kind) === 'CREDIT_NOTE' ? 'CREDIT_NOTE' : 'BILL',
@@ -165,6 +206,38 @@ export async function ensureDocumentSnapshot(
     [row.id, JSON.stringify(snapshot)],
   );
   return readStoredSnapshot(saved.rows[0]?.snapshot) ?? snapshot;
+}
+
+async function enrichStoredTaxRates(
+  db: Postgres,
+  row: Record<string, unknown>,
+  stored: ReceiptSnapshot,
+): Promise<ReceiptSnapshot> {
+  if (!stored.tax || typeof stored.tax.gstRateBps === 'number') return stored;
+  const bookingId = String(row.booking_id ?? row.bookingId ?? stored.bookingId);
+  const found = await db.query<{ tax_snapshot: unknown }>(
+    'SELECT tax_snapshot FROM bookings WHERE id=$1',
+    [bookingId],
+  );
+  const saved = readTaxSnapshot(found.rows[0]?.tax_snapshot);
+  if (!saved) return stored;
+  const next: ReceiptSnapshot = {
+    ...stored,
+    tax: {
+      ...stored.tax,
+      gstRateBps: saved.gstRateBps,
+      cgstRateBps: saved.cgstRateBps,
+      sgstRateBps: saved.sgstRateBps,
+      igstRateBps: saved.igstRateBps,
+    },
+  };
+  if (row.id) {
+    await db.query(
+      'UPDATE booking_documents SET snapshot=$2::jsonb WHERE id=$1',
+      [row.id, JSON.stringify(next)],
+    ).catch(() => undefined);
+  }
+  return next;
 }
 
 async function relatedBillNumber(db: Postgres, bookingId: string, paymentId: string | null): Promise<string | null> {

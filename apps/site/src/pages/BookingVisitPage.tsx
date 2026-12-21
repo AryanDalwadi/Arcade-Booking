@@ -5,6 +5,7 @@ import { useAuth } from '../auth';
 import { formatMoney } from '../money';
 import { payForBooking } from '../pay';
 import { BookingDetail, type BookingBill } from './BookingDetail';
+import { readTaxSnapshot } from '../components/TaxBreakdown';
 import { RescheduleForm } from './RescheduleForm';
 import { ReviewForm, type VisitReview } from './ReviewForm';
 
@@ -289,6 +290,7 @@ function readVisit(row: Record<string, unknown>): Visit {
     promotionDiscountCents: Number(read('promotionDiscountCents', 'promotion_discount_cents') ?? 0),
     loyaltyPoints: Number(read('loyaltyPoints', 'loyalty_points') ?? 0),
     loyaltyDiscountCents: Number(read('loyaltyDiscountCents', 'loyalty_discount_cents') ?? 0),
+    taxSnapshot: readTaxSnapshot(read('taxSnapshot', 'tax_snapshot')),
     currency: String(row.currency ?? 'INR'),
     status: String(row.status),
     paymentStatus: read('paymentStatus', 'payment_status') ? String(read('paymentStatus', 'payment_status')) : undefined,

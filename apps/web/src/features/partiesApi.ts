@@ -1,4 +1,4 @@
-import type { AddonCategory, ApiSuccess, BookingRules, CreateAddonCategory, CreateInclusion, CreatePackageTemplate, CreatePartyAddon, CreatePartyRoom, CreatePartyType, CreateVenue, CreateVenueBlackout, Inclusion, PackageTemplate, PartyAddon, PartyRoom, PartyType, ReplaceVenueAddons, UpdateAddonCategory, UpdateInclusion, UpdatePackageTemplate, UpdatePartyAddon, UpdatePartyType, UpdateVenue, UpdateVenuePackage, Venue, VenueAddonOffer, VenueBlackout, VenueHour, VenuePackage } from '@arcade/contracts';
+import type { AddonCategory, ApiSuccess, BookingRules, CreateAddonCategory, CreateInclusion, CreatePackageTemplate, CreatePartyAddon, CreatePartyRoom, CreatePartyType, CreateVenue, CreateVenueBlackout, Inclusion, PackageTemplate, PartyAddon, PartyRoom, PartyType, ReplaceVenueAddons, TaxSettings, UpdateAddonCategory, UpdateInclusion, UpdatePackageTemplate, UpdatePartyAddon, UpdatePartyType, UpdateVenue, UpdateVenuePackage, Venue, VenueAddonOffer, VenueBlackout, VenueHour, VenuePackage } from '@arcade/contracts';
 import { api } from '../api';
 
 const catalog = '/api/catalog';
@@ -43,6 +43,12 @@ export const deletePackageTemplate = (code: string) => api<undefined>(`${catalog
 
 export const getBookingRules = () => data<BookingRules>(`${catalog}/booking-rules`);
 export const saveBookingRules = (body: BookingRules) => data<BookingRules>(`${catalog}/booking-rules`, {
+  method: 'PUT',
+  body: JSON.stringify(body),
+});
+
+export const getTaxSettings = () => data<TaxSettings>(`${catalog}/tax-settings`);
+export const saveTaxSettings = (body: TaxSettings) => data<TaxSettings>(`${catalog}/tax-settings`, {
   method: 'PUT',
   body: JSON.stringify(body),
 });

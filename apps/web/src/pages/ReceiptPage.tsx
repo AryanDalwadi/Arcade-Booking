@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api, gatewayUrl } from '../api';
+import { readTaxSnapshot, taxPercent, taxRateLabel } from '../components/TaxBreakdown';
+import type { TaxSnapshot } from '@arcade/contracts';
 
 type ReceiptDocument = {
   documentNumber: string;
@@ -9,6 +11,7 @@ type ReceiptDocument = {
   currency: string;
   issuedAt: string;
   paymentId: string | null;
+  tax?: TaxSnapshot | null;
 };
 
 type ReceiptBooking = {
@@ -35,6 +38,8 @@ type ReceiptBooking = {
   promotion_discount_cents?: number;
   loyaltyDiscountCents?: number;
   loyalty_discount_cents?: number;
+  taxSnapshot?: unknown;
+  tax_snapshot?: unknown;
   currency?: string;
   addons?: Array<{ name: string; quantity: number }>;
 };
@@ -85,6 +90,12 @@ export function ReceiptPage() {
   const promotionCents = Number(booking?.promotionDiscountCents ?? booking?.promotion_discount_cents ?? 0);
   const loyaltyCents = Number(booking?.loyaltyDiscountCents ?? booking?.loyalty_discount_cents ?? 0);
   const total = Number(booking?.amountCents ?? booking?.amount_cents ?? 0);
+  const taxSnapshot = document?.tax ?? readTaxSnapshot(booking?.taxSnapshot ?? booking?.tax_snapshot);
+  const shownTax = document?.tax
+    ? document.tax
+    : credit && taxSnapshot && total > 0
+      ? creditTaxShare(taxSnapshot, document?.amountCents ?? 0, total)
+      : taxSnapshot;
   const bookingNumber = booking?.bookingNumber ?? booking?.booking_number;
 
   async function download() {
@@ -181,6 +192,22 @@ export function ReceiptPage() {
             {promotionCents > 0 && <Line label="Promotion" value={money(-promotionCents)} />}
             {couponCents > 0 && <Line label="Coupon" value={money(-couponCents)} />}
             {loyaltyCents > 0 && <Line label="Points" value={money(-loyaltyCents)} />}
+            {shownTax && (
+              <>
+                <p className="pt-2 font-semibold">Test tax breakdown</p>
+                <p className="text-stone-500">This is not a GST invoice.</p>
+                <Line label="Taxable amount" value={money(shownTax.taxablePaise)} />
+                <p className="text-stone-500">GST {taxPercent(shownTax.gstRateBps ?? taxSnapshot?.gstRateBps)} applies to this taxable amount after discounts.</p>
+                {shownTax.intraState ? (
+                  <>
+                    <Line label={taxRateLabel('CGST', shownTax.cgstRateBps ?? taxSnapshot?.cgstRateBps)} value={money(shownTax.cgstPaise)} />
+                    <Line label={taxRateLabel('SGST', shownTax.sgstRateBps ?? taxSnapshot?.sgstRateBps)} value={money(shownTax.sgstPaise)} />
+                  </>
+                ) : (
+                  <Line label={taxRateLabel('IGST', shownTax.igstRateBps ?? taxSnapshot?.igstRateBps)} value={money(shownTax.igstPaise)} />
+                )}
+              </>
+            )}
             <Line label="Final amount" value={money(total)} />
             <Line label={credit ? 'Amount owed' : 'This document'} value={money(document.amountCents)} />
             {!credit && method && <Line label="Method" value={method} />}
@@ -190,6 +217,21 @@ export function ReceiptPage() {
       )}
     </div>
   );
+}
+
+function creditTaxShare(snapshot: TaxSnapshot, refundCents: number, bookingCents: number): TaxSnapshot {
+  if (bookingCents <= 0) return snapshot;
+  const taxPaise = Math.min(refundCents, Math.round(refundCents * snapshot.taxPaise / bookingCents));
+  const cgstPaise = snapshot.intraState ? Math.round(refundCents * snapshot.cgstPaise / bookingCents) : 0;
+  return {
+    ...snapshot,
+    taxablePaise: refundCents - taxPaise,
+    cgstPaise,
+    sgstPaise: snapshot.intraState ? taxPaise - cgstPaise : 0,
+    igstPaise: snapshot.intraState ? 0 : taxPaise,
+    taxPaise,
+    payablePaise: refundCents,
+  };
 }
 
 function Line(props: { label: string; value: string }) {

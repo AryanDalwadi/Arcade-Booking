@@ -6,8 +6,10 @@ import { BookingsPage } from './pages/BookingsPage';
 import { ReceiptPage } from './pages/ReceiptPage';
 import { ReviewsPage } from './pages/ReviewsPage';
 import { BookingRulesPage } from './pages/BookingRulesPage';
+import { TaxSettingsPage } from './pages/TaxSettingsPage';
 import { CatalogPage } from './pages/CatalogPage';
 import { DashboardPage } from './pages/DashboardPage';
+import { AnalyticsPage } from './pages/AnalyticsPage';
 import { CouponsPage } from './pages/CouponsPage';
 import { LoyaltyPage } from './pages/LoyaltyPage';
 import { ForbiddenPage } from './pages/ForbiddenPage';
@@ -50,6 +52,7 @@ export default function App() {
       <Route path="/admin" element={<PortalLayout portal="admin" />}>
         <Route index element={<Navigate to="dashboard" replace />} />
         <Route path="dashboard" element={<DashboardPage portal="admin" />} />
+        <Route path="analytics" element={<AnalyticsPage />} />
         <Route path="users" element={<UsersPage />} />
         <Route path="user-groups" element={<UserGroupsPage />} />
         <Route path="menus" element={<MenusPage />} />
@@ -61,6 +64,7 @@ export default function App() {
         <Route path="addons" element={<AddonsPage />} />
         <Route path="package-defaults" element={<PackageDefaultsPage />} />
         <Route path="booking-rules" element={<BookingRulesPage />} />
+        <Route path="tax-settings" element={<TaxSettingsPage />} />
         <Route path="bookings" element={<BookingsPage portal="admin" />} />
         <Route path="bookings/:id/receipts/:documentNumber" element={<ReceiptPage />} />
         <Route path="notifications" element={<NotificationsPage />} />

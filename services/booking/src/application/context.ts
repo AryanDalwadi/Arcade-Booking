@@ -41,6 +41,8 @@ import { readStoredSnapshot, SnapshotError } from '../domain/snapshot';
 import { assignBookingNumber, issueDocument, presentDocument, syncBookingDocuments } from './documents';
 import { ensureDocumentSnapshot, type DocumentSources } from './receiptSnapshot';
 import { registerRescheduleRoutes } from './reschedule';
+import { quoteBookingTax, saveBookingTax, saveHoldTax, sendTaxError, snapshotFromRow, taxFields } from './taxQuote';
+import { readTaxSnapshot } from '../domain/tax';
 
 function isPartyOverlap(error: unknown): boolean {
   if (!error || typeof error !== 'object') return false;
@@ -71,7 +73,7 @@ export async function applyPaymentResult(
        AND NOT (payment_status='COMPLETED' AND $2='FAILED')
      RETURNING id, user_id, status, amount_cents, currency, venue_id, package_code,
                loyalty_discount_cents, loyalty_redemption_id, package_cents,
-               promotion_discount_cents, coupon_discount_cents`,
+               promotion_discount_cents, coupon_discount_cents, tax_snapshot`,
     [bookingId, paymentStatus],
     );
   } catch (error) {
@@ -261,8 +263,19 @@ export function bookingRoutes(
         couponCode: input.couponCode,
         strictCoupon: Boolean(input.couponCode),
       });
-      res.json({ success: true, data: { ...priced, currency: quote.currency } });
+      const taxed = await quoteBookingTax(parties, priced.payableCents);
+      res.json({
+        success: true,
+        data: {
+          ...priced,
+          payableCents: taxed.payablePaise,
+          currency: quote.currency,
+          packageCents: quote.amountCents,
+          ...taxFields(taxed.snapshot, taxed.payableBeforeTaxPaise),
+        },
+      });
     } catch (error) {
+      if (sendTaxError(res, error)) return;
       if (!sendOfferError(res, error)) throw error;
     }
   });
@@ -330,13 +343,15 @@ export function bookingRoutes(
           strictCoupon: true,
           lock: true,
         });
+        const taxed = await quoteBookingTax(parties, priced.payableCents);
         const result = await client.query(
-          `INSERT INTO bookings(user_id,machine_id,start_at,duration_minutes,amount_cents,currency,status,hold_expires_at)
-           VALUES($1,$2,$3,$4,$5,$6,'PENDING_PAYMENT', now() + make_interval(mins => $7::integer)) RETURNING *`,
-          [userId, input.machineId, input.startAt, input.durationMinutes, priced.payableCents, quote.currency, minutes],
+          `INSERT INTO bookings(user_id,machine_id,start_at,duration_minutes,amount_cents,currency,status,hold_expires_at,package_cents)
+           VALUES($1,$2,$3,$4,$5,$6,'PENDING_PAYMENT', now() + make_interval(mins => $7::integer), $8) RETURNING *`,
+          [userId, input.machineId, input.startAt, input.durationMinutes, taxed.payablePaise, quote.currency, minutes, quote.amountCents],
         );
         const row = result.rows[0];
         row.booking_number = await assignBookingNumber(client, String(row.id));
+        await saveBookingTax(client, String(row.id), taxed);
         if (priced.coupon || priced.promotion) {
           await reserveOffers(client, priced, {
             userId,
@@ -371,6 +386,7 @@ export function bookingRoutes(
       });
       return res.status(201).json({ success: true, data: booking });
     } catch (error) {
+      if (sendTaxError(res, error)) return;
       if (sendOfferError(res, error)) return;
       throw error;
     } finally {
@@ -449,14 +465,21 @@ export function bookingRoutes(
       if (sendOfferError(res, error)) return;
       throw error;
     }
-    if (needsPriceConfirm(Number(row.amount_cents), priced.payableCents) && input.confirmPrice !== true) {
+    let taxed;
+    try {
+      taxed = await quoteBookingTax(parties, priced.payableCents);
+    } catch (error) {
+      if (sendTaxError(res, error)) return;
+      throw error;
+    }
+    if (needsPriceConfirm(Number(row.amount_cents), taxed.payablePaise) && input.confirmPrice !== true) {
       return res.status(409).json({
         success: false,
         message: 'This change costs more. Confirm to save the new price.',
         code: 'PRICE_INCREASE',
         data: {
           currentAmountCents: Number(row.amount_cents),
-          amountCents: priced.payableCents,
+          amountCents: taxed.payablePaise,
           currency: quote.currency,
         },
       });
@@ -467,10 +490,11 @@ export function bookingRoutes(
            promotion_discount_cents=$7, coupon_discount_cents=$8, coupon_code=$9, promotion_id=$10, package_cents=$11
        WHERE id=$1 RETURNING *`,
       [
-        row.id, machineId, startAt, durationMinutes, priced.payableCents, quote.currency,
+        row.id, machineId, startAt, durationMinutes, taxed.payablePaise, quote.currency,
         priced.promotionDiscountCents, priced.couponDiscountCents, priced.coupon?.code ?? null, priced.promotion?.id ?? null, quote.amountCents,
       ],
     );
+    await saveBookingTax(db, String(row.id), taxed);
     if (row.coupon_code || row.promotion_id || priced.coupon || priced.promotion) {
       await releaseOfferUses(db, { bookingId: String(row.id), fromStatus: 'RESERVED' });
       const minutes = await holdMinutes(parties);
@@ -583,7 +607,12 @@ export function bookingRoutes(
       }
     }
     const [detailed] = await attachAddonLines(db, [row]);
-    return res.json({ success: true, data: { document: presentDocument(document), booking: detailed } });
+    let frozenTax = null;
+    if (documentSources) {
+      const snapshot = await ensureDocumentSnapshot(db, documentSources, document).catch(() => readStoredSnapshot(document.snapshot));
+      frozenTax = snapshot?.tax ?? null;
+    }
+    return res.json({ success: true, data: { document: { ...presentDocument(document), tax: frozenTax }, booking: detailed } });
   });
   router.get('/party-slots', async (req, res) => {
     const venueId = z.string().uuid().safeParse(req.query.venueId);
@@ -747,6 +776,13 @@ export function bookingRoutes(
     const priced = await loyaltyPrice(req, res, loyalty, quoted, points, offerCents);
     if (!priced) return;
     const cash = points > 0 ? priced.cashCents : offers.payableCents;
+    let taxed;
+    try {
+      taxed = await quoteBookingTax(parties, cash);
+    } catch (error) {
+      if (!sendTaxError(res, error)) throw error;
+      return;
+    }
     res.json({
       success: true,
       data: {
@@ -758,10 +794,11 @@ export function bookingRoutes(
         couponCode: offers.coupon?.code ?? null,
         promotionName: offers.promotion?.name ?? null,
         publicOffers: offers.publicOffers,
-        amountCents: cash,
+        amountCents: taxed.payablePaise,
         loyaltyDiscountCents: points > 0 ? priced.discountCents : 0,
         currency: quoted.currency,
         offers: quoted.offers,
+        ...taxFields(taxed.snapshot, taxed.payableBeforeTaxPaise),
       },
     });
   });
@@ -838,6 +875,7 @@ export function bookingRoutes(
             couponCents: offers.promotionDiscountCents + offers.couponDiscountCents,
           });
         }
+        const taxed = await quoteBookingTax(parties, placed.current?.cashCents ?? offers.payableCents);
         const inserted = await client.query(
           `INSERT INTO bookings(
              user_id, machine_id, start_at, duration_minutes, amount_cents, currency, status,
@@ -849,7 +887,7 @@ export function bookingRoutes(
             auth.subject,
             quoted.start.toISOString(),
             quoted.durationMinutes,
-            placed.current?.cashCents ?? offers.payableCents,
+            taxed.payablePaise,
             quoted.currency,
             quoted.venueId,
             quoted.packageCode,
@@ -868,6 +906,7 @@ export function bookingRoutes(
         );
         const row = inserted.rows[0] as Record<string, unknown>;
         row.booking_number = await assignBookingNumber(client, String(row.id));
+        await saveBookingTax(client, String(row.id), taxed);
         await reserveOffers(client, offers, {
           userId: auth.subject,
           holdId: null,
@@ -884,7 +923,7 @@ export function bookingRoutes(
         res.status(409).json({ success: false, message: 'That party slot is already booked', code: 'PARTY_SLOT_UNAVAILABLE' });
         return;
       }
-      if (error instanceof LoyaltyError || sendOfferError(res, error)) {
+      if (error instanceof LoyaltyError || sendTaxError(res, error) || sendOfferError(res, error)) {
         if (error instanceof LoyaltyError) {
           res.status(error.status).json({ success: false, message: error.message, code: error.code });
         }
@@ -976,6 +1015,7 @@ export function bookingRoutes(
             points = held.points;
           }
         }
+        const taxed = await quoteBookingTax(parties, cashCents);
         const inserted = await client.query(
           `INSERT INTO party_holds(
              token, venue_id, package_code, guest_count, party_room_id, start_at,
@@ -991,7 +1031,7 @@ export function bookingRoutes(
             quoted.partyRoomId,
             quoted.start.toISOString(),
             quoted.durationMinutes,
-            cashCents,
+            taxed.payablePaise,
             quoted.currency,
             minutes,
             discountCents,
@@ -1005,6 +1045,7 @@ export function bookingRoutes(
           ],
         );
         const row = inserted.rows[0] as { id: string; expires_at: Date | string };
+        await saveHoldTax(client, row.id, taxed);
         await reserveOffers(client, offers, {
           userId: user?.subject ?? null,
           holdId: row.id,
@@ -1015,7 +1056,8 @@ export function bookingRoutes(
         return {
           ...row,
           lines: priced.lines,
-          amountCents: cashCents,
+          amountCents: taxed.payablePaise,
+          tax: taxed,
           subtotalCents: offers.subtotalCents,
           promotionDiscountCents: offers.promotionDiscountCents,
           couponDiscountCents: offers.couponDiscountCents,
@@ -1028,7 +1070,7 @@ export function bookingRoutes(
       });
     } catch (error) {
       if (placedId) await loyalty?.release(placedId).catch(() => undefined);
-      if (sendOfferError(res, error)) return;
+      if (sendTaxError(res, error) || sendOfferError(res, error)) return;
       if (error instanceof LoyaltyError) {
         res.status(error.status).json({ success: false, message: error.message, code: error.code });
         return;
@@ -1059,6 +1101,7 @@ export function bookingRoutes(
         loyaltyPoints: hold.loyaltyPoints,
         currency: quoted.currency,
         lines: hold.lines,
+        ...taxFields(hold.tax.snapshot, hold.tax.payableBeforeTaxPaise),
       },
     });
     await recordStatus(db, { holdId: hold.id, toStatus: 'HELD', reason: 'SLOT_HELD' });
@@ -1116,13 +1159,15 @@ export function bookingRoutes(
         if (await slotBusy((sql, values) => client.query(sql, [...values]), String(hold.venue_id), start.toISOString(), end.toISOString(), (hold.party_room_id as string | null) ?? null, id.data)) {
           throw new SlotTaken();
         }
+        const heldTax = readTaxSnapshot(hold.tax_snapshot);
         const inserted = await client.query(
           `INSERT INTO bookings(
              user_id, machine_id, start_at, duration_minutes, amount_cents, currency, status,
              venue_id, package_code, guest_count, party_room_id, hold_expires_at,
              loyalty_discount_cents, loyalty_points, loyalty_redemption_id,
-             package_cents, promotion_discount_cents, coupon_discount_cents, coupon_code, promotion_id
-           ) VALUES($1,NULL,$2,$3,$4,$5,'PENDING_PAYMENT',$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING *`,
+             package_cents, promotion_discount_cents, coupon_discount_cents, coupon_code, promotion_id,
+             tax_snapshot, taxable_cents, cgst_cents, sgst_cents, igst_cents
+           ) VALUES($1,NULL,$2,$3,$4,$5,'PENDING_PAYMENT',$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19::jsonb,$20,$21,$22,$23) RETURNING *`,
           [
             auth.subject,
             start.toISOString(),
@@ -1142,6 +1187,11 @@ export function bookingRoutes(
             hold.coupon_discount_cents ?? 0,
             hold.coupon_code ?? null,
             hold.promotion_id ?? null,
+            heldTax ? JSON.stringify(heldTax) : null,
+            heldTax?.taxablePaise ?? null,
+            heldTax?.cgstPaise ?? null,
+            heldTax?.sgstPaise ?? null,
+            heldTax?.igstPaise ?? null,
           ],
         );
         const row = inserted.rows[0] as Record<string, unknown>;
@@ -1814,7 +1864,7 @@ async function publishConfirmed(db: Postgres, row: Record<string, unknown>, cust
       amountCents: cash,
       packageCents: Number(row.package_cents ?? 0) > 0
         ? Number(row.package_cents)
-        : Math.max(0, cash + discount + offerDiscount - addonCents),
+        : Math.max(0, preTaxCash(row, cash) + discount + offerDiscount - addonCents),
       addonCents,
       currency: String(row.currency ?? 'INR').trim(),
       venueId: row.venue_id ? String(row.venue_id) : null,
@@ -1829,6 +1879,12 @@ async function publishConfirmed(db: Postgres, row: Record<string, unknown>, cust
     },
   });
   await db.query('INSERT INTO outbox(event_id,topic,payload) VALUES($1,$2,$3)', [event.eventId, event.eventType, event]);
+}
+
+function preTaxCash(row: Record<string, unknown>, cash: number): number {
+  const snapshot = snapshotFromRow(row);
+  if (!snapshot) return cash;
+  return snapshot.mode === 'INCLUSIVE' ? snapshot.payablePaise : snapshot.taxablePaise;
 }
 
 async function publishBookingNotice(db: Postgres, eventType: string, row: Record<string, unknown>) {

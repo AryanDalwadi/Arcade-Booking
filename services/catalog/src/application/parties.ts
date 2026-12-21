@@ -2,6 +2,7 @@ import { Router, type Request } from 'express';
 import type { QueryResultRow } from 'pg';
 import {
   bookingRulesSchema,
+  taxSettingsSchema,
   createInclusionSchema,
   createPackageTemplateSchema,
   createPartyRoomSchema,
@@ -17,6 +18,7 @@ import {
   updateVenuePackageSchema,
   updateVenueSchema,
   type BookingRules,
+  type TaxSettings,
   type Inclusion,
   type PackageTemplate,
   type PartyRoom,
@@ -343,6 +345,42 @@ export function partyRoutes(db: Postgres): Router {
       ],
     )).rows[0];
     return res.json({ success: true, data: row });
+  });
+
+  router.get('/tax-settings', async (_req, res) => {
+    const row = (await db.query<TaxSettings>(taxSettingsSelect)).rows[0];
+    if (!row) {
+      return res.status(404).json({ success: false, message: 'Tax settings are not configured', code: 'TAX_SETTINGS_MISSING' });
+    }
+    return res.json({ success: true, data: taxSettingsSchema.parse(normalizeTaxSettings(row)) });
+  });
+
+  router.put('/tax-settings', staff, async (req, res) => {
+    const input = taxSettingsSchema.parse(req.body);
+    const row = (await db.query<TaxSettings>(
+      `INSERT INTO tax_settings(
+         id, enabled, gst_rate_bps, cgst_rate_bps, sgst_rate_bps, igst_rate_bps, mode,
+         supplier_state, place_of_supply_state, effective_date, gateway_fee_bps, gateway_tax_bps
+       )
+       VALUES(true,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+       ON CONFLICT (id) DO UPDATE
+         SET enabled=$1, gst_rate_bps=$2, cgst_rate_bps=$3, sgst_rate_bps=$4, igst_rate_bps=$5, mode=$6,
+             supplier_state=$7, place_of_supply_state=$8, effective_date=$9, gateway_fee_bps=$10,
+             gateway_tax_bps=$11, updated_at=now()
+       RETURNING enabled, gst_rate_bps AS "gstRateBps", cgst_rate_bps AS "cgstRateBps",
+                 sgst_rate_bps AS "sgstRateBps", igst_rate_bps AS "igstRateBps", mode,
+                 supplier_state AS "supplierState", place_of_supply_state AS "placeOfSupplyState",
+                 effective_date AS "effectiveDate", gateway_fee_bps AS "gatewayFeeBps",
+                 gateway_tax_bps AS "gatewayTaxBps"`,
+      [
+        input.enabled, input.gstRateBps, input.cgstRateBps, input.sgstRateBps, input.igstRateBps, input.mode,
+        input.supplierState, input.placeOfSupplyState, input.effectiveDate, input.gatewayFeeBps, input.gatewayTaxBps,
+      ],
+    )).rows[0];
+    if (!row) {
+      return res.status(500).json({ success: false, message: 'Tax settings could not be saved', code: 'TAX_SETTINGS_SAVE_FAILED' });
+    }
+    return res.json({ success: true, data: taxSettingsSchema.parse(normalizeTaxSettings(row)) });
   });
 
   router.get('/venues', async (req, res) => {
@@ -815,6 +853,21 @@ function mapVenue(row: VenueRow): Venue {
     packageCodes: row.packageCodes ?? [],
     createdAt: new Date(row.createdAt).toISOString(),
   };
+}
+
+const taxSettingsSelect = `SELECT enabled, gst_rate_bps AS "gstRateBps", cgst_rate_bps AS "cgstRateBps",
+              sgst_rate_bps AS "sgstRateBps", igst_rate_bps AS "igstRateBps", mode,
+              supplier_state AS "supplierState", place_of_supply_state AS "placeOfSupplyState",
+              effective_date AS "effectiveDate", gateway_fee_bps AS "gatewayFeeBps",
+              gateway_tax_bps AS "gatewayTaxBps"
+       FROM tax_settings WHERE id = true`;
+
+function normalizeTaxSettings(row: TaxSettings): TaxSettings {
+  const effective = row.effectiveDate as unknown;
+  const effectiveDate = effective instanceof Date
+    ? effective.toISOString().slice(0, 10)
+    : String(effective).slice(0, 10);
+  return { ...row, effectiveDate };
 }
 
 function mapTemplate(row: PackageRow): PackageTemplate {

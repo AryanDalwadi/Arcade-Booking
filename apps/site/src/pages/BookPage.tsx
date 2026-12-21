@@ -6,6 +6,8 @@ import { useAuth } from '../auth';
 import { formatMoney } from '../money';
 import { payForBooking } from '../pay';
 import { PartyReservation } from './PartyReservation';
+import { TaxBreakdown } from '../components/TaxBreakdown';
+import type { TaxSnapshot } from '@arcade/contracts';
 
 type Mode = 'machine' | 'party';
 
@@ -19,7 +21,7 @@ export function BookPage() {
   const [duration, setDuration] = useState(60);
   const [quote, setQuote] = useState<MachineQuote | null>(null);
   const [couponCode, setCouponCode] = useState('');
-  const [priced, setPriced] = useState<{ payableCents: number; promotionDiscountCents: number; couponDiscountCents: number; promotion: { name: string } | null; coupon: { code: string } | null; currency: string } | null>(null);
+  const [priced, setPriced] = useState<{ payableCents: number; promotionDiscountCents: number; couponDiscountCents: number; promotion: { name: string } | null; coupon: { code: string } | null; currency: string; packageCents?: number; taxSnapshot?: TaxSnapshot | null } | null>(null);
   const [publicOffers, setPublicOffers] = useState<Array<{ id: string; name: string }>>([]);
   const [error, setError] = useState('');
   const [done, setDone] = useState('');
@@ -53,7 +55,7 @@ export function BookPage() {
       return;
     }
     let cancelled = false;
-    api<{ payableCents: number; promotionDiscountCents: number; couponDiscountCents: number; promotion: { name: string } | null; coupon: { code: string } | null; currency: string }>('/api/booking/coupon-preview', {
+    api<{ payableCents: number; promotionDiscountCents: number; couponDiscountCents: number; promotion: { name: string } | null; coupon: { code: string } | null; currency: string; packageCents?: number; taxSnapshot?: TaxSnapshot | null }>('/api/booking/coupon-preview', {
       method: 'POST',
       body: JSON.stringify({
         machineId,
@@ -149,9 +151,15 @@ export function BookPage() {
       <aside className="h-fit space-y-4 rounded-3xl border border-line bg-panel p-5">
         <h2 className="font-display text-2xl">Lane total</h2>
         <p className="font-display text-4xl text-mint">{priced ? formatMoney(priced.payableCents, priced.currency) : quote ? formatMoney(quote.amountCents, quote.currency) : '—'}</p>
+        {quote && <p className="text-sm">Machine {formatMoney(priced?.packageCents ?? quote.amountCents, quote.currency)}</p>}
         {publicOffers.map((offer) => <p key={offer.id} className="text-sm text-mint">{offer.name}</p>)}
         {priced?.promotion && priced.promotionDiscountCents > 0 && <p className="text-sm text-mint">{priced.promotion.name} −{formatMoney(priced.promotionDiscountCents, priced.currency)}</p>}
         {priced?.coupon && priced.couponDiscountCents > 0 && <p className="text-sm text-mint">{priced.coupon.code} −{formatMoney(priced.couponDiscountCents, priced.currency)}</p>}
+        {priced?.taxSnapshot && (
+          <div className="space-y-1 text-sm">
+            <TaxBreakdown snapshot={priced.taxSnapshot} currency={priced.currency} />
+          </div>
+        )}
         {!user && (
           <div className="space-y-3 border-t border-line pt-4">
             <p className="text-sm text-muted">Sign in or register to hold this booking.</p>

@@ -66,7 +66,7 @@ BEGIN
     UPDATE bookings
     SET financial_year = fy,
         sequence_no = n,
-        booking_number = fy || '/' || lpad(n::text, GREATEST(3, length(n::text)), '0')
+        booking_number = fy || '/' || lpad(n::text, GREATEST(4, length(n::text)), '0')
     WHERE id = rec.id;
   END LOOP;
 END $$;

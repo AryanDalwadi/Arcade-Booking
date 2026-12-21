@@ -4,6 +4,7 @@ import type { ApiSuccess } from '@arcade/contracts';
 import { api, gatewayUrl } from '../api';
 import { fieldClass, inputClass, secondaryButtonClass, textButtonClass } from '../components/ui';
 import type { BookingListItem } from '../features/bookingsSlice';
+import { TaxBreakdown, taxPercent } from '../components/TaxBreakdown';
 
 type Change = {
   id: string;
@@ -35,6 +36,9 @@ type PaymentRow = {
   provider: string;
   purpose?: string;
   createdAt?: string | null;
+  gatewayFeeCents?: number | null;
+  gatewayTaxCents?: number | null;
+  gatewayFeeSource?: string | null;
 };
 
 type RefundRow = {
@@ -205,6 +209,7 @@ export function AdminBookingDetail(props: { booking: BookingListItem; canDecide?
                   <td className="px-3 py-2 text-right">{money(-booking.loyaltyDiscountCents)}</td>
                 </tr>
               )}
+              <TaxBreakdown snapshot={booking.taxSnapshot} money={money} />
               <tr className="border-t border-line font-semibold">
                 <td className="px-3 py-2" colSpan={2}>Total</td>
                 <td className="px-3 py-2 text-right">{money(booking.amountCents)}</td>
@@ -280,6 +285,19 @@ export function AdminBookingDetail(props: { booking: BookingListItem; canDecide?
                     <td className="px-3 py-2 text-right">{money(payment.amountCents)}</td>
                     <td className="px-3 py-2">{payment.status.replaceAll('_', ' ')}</td>
                     <td className="px-3 py-2">{payment.createdAt ? new Date(payment.createdAt).toLocaleString() : ''}</td>
+                  </tr>
+                ))}
+                {payments?.filter((payment) => payment.gatewayFeeSource === 'ESTIMATE').map((payment) => (
+                  <tr key={`${payment.id}-fee`} className="border-t border-line">
+                    <td className="px-3 py-2">Gateway fee estimate</td>
+                    <td className="px-3 py-2">Not charged to the customer</td>
+                    <td className="px-3 py-2 text-right">{money((payment.gatewayFeeCents ?? 0) + (payment.gatewayTaxCents ?? 0))}</td>
+                    <td className="px-3 py-2">Estimate</td>
+                    <td className="px-3 py-2">
+                      Fee {taxPercent(booking.taxSnapshot?.gatewayFeeBps)} {money(payment.gatewayFeeCents ?? 0)}
+                      {' · '}
+                      GST on fee {taxPercent(booking.taxSnapshot?.gatewayTaxBps)} {money(payment.gatewayTaxCents ?? 0)}
+                    </td>
                   </tr>
                 ))}
                 {refunds?.map((refund) => (
