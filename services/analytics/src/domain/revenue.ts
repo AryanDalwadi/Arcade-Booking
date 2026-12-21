@@ -1,5 +1,5 @@
 export type Grain = 'day' | 'week' | 'month' | 'year';
-export type Preset = 'today' | 'week' | 'month' | 'year' | 'custom';
+export type Preset = 'today' | 'yesterday' | 'last7' | 'last30' | 'week' | 'month' | 'previousMonth' | 'year' | 'custom';
 export type TaxMode = 'EXCLUSIVE' | 'INCLUSIVE';
 
 export type TaxSplit = {
@@ -38,6 +38,7 @@ export type RefundFact = {
 export type BookingFact = {
   id: string;
   bookingNumber?: string;
+  paymentStatus?: string;
   status: string;
   venueId: string | null;
   machineId: string | null;
@@ -744,7 +745,22 @@ export function resolveRevenueWindow(input: {
   let toYmd = addDays(today, 1);
   let previousFromYmd = addDays(today, -1);
   let previousToYmd = today;
-  if (input.preset === 'week') {
+  if (input.preset === 'yesterday') {
+    fromYmd = addDays(today, -1);
+    toYmd = today;
+    previousFromYmd = addDays(today, -2);
+    previousToYmd = fromYmd;
+  } else if (input.preset === 'last7') {
+    fromYmd = addDays(today, -6);
+    toYmd = addDays(today, 1);
+    previousToYmd = fromYmd;
+    previousFromYmd = addDays(fromYmd, -7);
+  } else if (input.preset === 'last30') {
+    fromYmd = addDays(today, -29);
+    toYmd = addDays(today, 1);
+    previousToYmd = fromYmd;
+    previousFromYmd = addDays(fromYmd, -30);
+  } else if (input.preset === 'week') {
     fromYmd = startOfWeek(today);
     toYmd = addDays(fromYmd, 7);
     previousFromYmd = addDays(fromYmd, -7);
@@ -752,6 +768,12 @@ export function resolveRevenueWindow(input: {
   } else if (input.preset === 'month') {
     fromYmd = `${today.slice(0, 7)}-01`;
     toYmd = addMonths(fromYmd, 1);
+    previousFromYmd = addMonths(fromYmd, -1);
+    previousToYmd = fromYmd;
+  } else if (input.preset === 'previousMonth') {
+    const thisMonth = `${today.slice(0, 7)}-01`;
+    fromYmd = addMonths(thisMonth, -1);
+    toYmd = thisMonth;
     previousFromYmd = addMonths(fromYmd, -1);
     previousToYmd = fromYmd;
   } else if (input.preset === 'year') {
@@ -806,7 +828,7 @@ function bucketKey(at: Date, grain: Grain, timezone: string): string {
   return ymd.slice(0, 4);
 }
 
-function zonedYmd(at: Date, timezone: string): string {
+export function zonedYmd(at: Date, timezone: string): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(at);
 }
 

@@ -24,7 +24,7 @@ export type RevenueSources = {
   catalog: Postgres;
 };
 
-const presets = new Set(['today', 'week', 'month', 'year', 'custom']);
+const presets = new Set(['today', 'yesterday', 'last7', 'last30', 'week', 'month', 'previousMonth', 'year', 'custom']);
 const grains = new Set(['day', 'week', 'month', 'year']);
 
 export async function loadRevenueReport(sources: RevenueSources, query: Record<string, unknown>): Promise<RevenueReport> {
@@ -95,9 +95,13 @@ async function loadRevenueFacts(sources: RevenueSources, query: Record<string, u
   const missingPaymentIds = refunds.map((row) => row.paymentId).filter((id) => !payments.some((payment) => payment.id === id));
   if (missingPaymentIds.length) payments.push(...await loadPaymentsById(sources.payment, missingPaymentIds));
   const bookingIds = [...new Set([...payments.map((row) => row.bookingId), ...refunds.map((row) => row.bookingId)])];
-  const bookings = bookingIds.length ? await loadBookings(sources.booking, bookingIds) : [];
-  const documents = bookingIds.length
-    ? await loadDocuments(sources.booking, payments.map((row) => row.id), refunds.map((row) => row.id))
+  const bookings = (bookingIds.length ? await loadBookings(sources.booking, bookingIds) : [])
+    .filter((row) => matchesSharedFilters(row, query));
+  const allowed = new Set(bookings.map((row) => row.id));
+  const filteredPayments = payments.filter((row) => allowed.has(row.bookingId));
+  const filteredRefunds = refunds.filter((row) => allowed.has(row.bookingId));
+  const documents = bookings.length
+    ? await loadDocuments(sources.booking, filteredPayments.map((row) => row.id), filteredRefunds.map((row) => row.id))
     : [];
   return {
     query: {
@@ -106,12 +110,21 @@ async function loadRevenueFacts(sources: RevenueSources, query: Record<string, u
       venueId,
       currency: 'INR',
     },
-    payments,
-    refunds,
+    payments: filteredPayments,
+    refunds: filteredRefunds,
     bookings,
     documents,
     venues,
   };
+}
+
+function matchesSharedFilters(booking: BookingFact, query: Record<string, unknown>): boolean {
+  const kind = query.kind === 'PARTY' || query.kind === 'MACHINE' ? query.kind : null;
+  if (kind === 'PARTY' && !booking.venueId) return false;
+  if (kind === 'MACHINE' && booking.venueId) return false;
+  if (typeof query.status === 'string' && query.status && booking.status !== query.status) return false;
+  if (typeof query.paymentStatus === 'string' && query.paymentStatus && booking.paymentStatus !== query.paymentStatus) return false;
+  return true;
 }
 
 function readPositiveInt(value: unknown, fallback: number): number {
@@ -241,6 +254,7 @@ async function loadBookings(db: Postgres, ids: string[]): Promise<BookingFact[]>
   const rows = await db.query<{
     id: string;
     booking_number: string | null;
+    payment_status: string;
     status: string;
     venue_id: string | null;
     machine_id: string | null;
@@ -251,7 +265,7 @@ async function loadBookings(db: Postgres, ids: string[]): Promise<BookingFact[]>
     loyalty_discount_cents: number | null;
     tax_snapshot: unknown;
   }>(
-    `SELECT id, booking_number, status, venue_id, machine_id, amount_cents, package_cents,
+    `SELECT id, booking_number, status, payment_status, venue_id, machine_id, amount_cents, package_cents,
             coupon_discount_cents, promotion_discount_cents, loyalty_discount_cents, tax_snapshot
      FROM bookings WHERE id = ANY($1::uuid[])`,
     [ids],
@@ -265,6 +279,7 @@ async function loadBookings(db: Postgres, ids: string[]): Promise<BookingFact[]>
   return rows.rows.map((row) => ({
     id: row.id,
     bookingNumber: row.booking_number ?? undefined,
+    paymentStatus: row.payment_status,
     status: row.status,
     venueId: row.venue_id,
     machineId: row.machine_id,

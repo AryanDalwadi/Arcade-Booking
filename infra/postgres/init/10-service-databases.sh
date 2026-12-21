@@ -60,10 +60,10 @@ GRANT SELECT ON payments, payment_events, refunds TO analytics_app;
 SQL
   psql --username "$POSTGRES_USER" --dbname booking --set=ON_ERROR_STOP=1 <<'SQL'
 GRANT USAGE ON SCHEMA public TO analytics_app;
-GRANT SELECT ON bookings, booking_addons, booking_documents TO analytics_app;
+GRANT SELECT ON bookings, booking_addons, booking_documents, booking_cancellations TO analytics_app;
 SQL
   psql --username "$POSTGRES_USER" --dbname catalog --set=ON_ERROR_STOP=1 <<'SQL'
 GRANT USAGE ON SCHEMA public TO analytics_app;
-GRANT SELECT ON venues TO analytics_app;
+GRANT SELECT ON venues, venue_packages, venue_hours, venue_blackouts, machines, machine_units, machine_downtime TO analytics_app;
 SQL
 fi

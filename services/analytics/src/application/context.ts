@@ -6,6 +6,7 @@ import { applyInventoryReserved } from '../projection/apply';
 import { utcDay } from '../projection/keys';
 import type { MemoryProjectionStore } from '../projection/memory-store';
 import { RevenueQueryError } from '../domain/revenue';
+import { loadBookingRecords, loadOverview } from './overview';
 import { loadRevenueReport, loadRevenueTransactions, type RevenueSources } from './revenue';
 
 export async function handleEvent(
@@ -52,6 +53,38 @@ export function analyticsRoutes(
   revenue?: RevenueSources,
 ): Router {
   const router = Router();
+  router.get('/overview', requireAnyRole('ADMIN', 'STAFF'), async (req, res) => {
+    if (!revenue) {
+      res.status(503).json({ success: false, message: 'Revenue sources are unavailable', code: 'REVENUE_UNAVAILABLE' });
+      return;
+    }
+    try {
+      const data = await loadOverview(revenue, req.query as Record<string, unknown>);
+      res.json({ success: true, data });
+    } catch (error) {
+      if (error instanceof RevenueQueryError) {
+        res.status(400).json({ success: false, message: error.message, code: 'VALIDATION_ERROR' });
+        return;
+      }
+      res.status(503).json({ success: false, message: 'Analytics sources are unavailable', code: 'REVENUE_UNAVAILABLE' });
+    }
+  });
+  router.get('/bookings/records', requireAnyRole('ADMIN', 'STAFF'), async (req, res) => {
+    if (!revenue) {
+      res.status(503).json({ success: false, message: 'Revenue sources are unavailable', code: 'REVENUE_UNAVAILABLE' });
+      return;
+    }
+    try {
+      const data = await loadBookingRecords(revenue, req.query as Record<string, unknown>);
+      res.json({ success: true, data });
+    } catch (error) {
+      if (error instanceof RevenueQueryError) {
+        res.status(400).json({ success: false, message: error.message, code: 'VALIDATION_ERROR' });
+        return;
+      }
+      res.status(503).json({ success: false, message: 'Analytics sources are unavailable', code: 'REVENUE_UNAVAILABLE' });
+    }
+  });
   router.get('/revenue/transactions', requireAnyRole('ADMIN', 'STAFF'), async (req, res) => {
     if (!revenue) {
       res.status(503).json({ success: false, message: 'Revenue sources are unavailable', code: 'REVENUE_UNAVAILABLE' });
