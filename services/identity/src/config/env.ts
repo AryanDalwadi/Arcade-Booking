@@ -20,6 +20,7 @@ const schema = z.object({
     (value) => typeof value === 'string' && value.trim() === '' ? undefined : value,
     z.email().optional(),
   ),
+  INTERNAL_SERVICE_TOKEN: z.string().min(16).default('local-internal-service-token'),
 }).superRefine((value, context) => {
   if (value.NODE_ENV === 'production' && value.JWT_SECRET === developmentJwtSecret) {
     context.addIssue({

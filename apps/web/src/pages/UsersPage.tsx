@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
 import type { User } from '@arcade/contracts';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { FilterBar, FilterSelect, FilterTextInput } from '../components/FilterBar';
@@ -235,6 +236,7 @@ export function UsersPage() {
                       <div className="flex flex-wrap gap-x-3 gap-y-1">
                         {canEdit && <button type="button" className={textButtonClass} onClick={() => openEdit(candidate)}>Edit</button>}
                         {canDelete && <button type="button" className={textButtonClass} onClick={() => setDeleteTarget(candidate)}>Delete</button>}
+                        {candidate.roles.includes('STAFF') && <Link className={textButtonClass} to="/admin/staff/directory">Staff profile</Link>}
                       </div>
                     </td>
                   )}

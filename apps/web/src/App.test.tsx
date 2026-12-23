@@ -33,6 +33,9 @@ function mockGateway() {
     if (url.includes('/api/identity/menus/access')) {
       return jsonResponse({ success: true, data: adminMenuAccess() });
     }
+    if (url.includes('/api/identity/modules/access')) {
+      return jsonResponse({ success: true, data: [{ id: 'b1000000-0000-4000-8000-000000000001', code: 'command-center', label: 'Command Center', description: 'Operational arcade dashboard', icon: '◫', url: '/admin/dashboard', priority: 1, active: true }] });
+    }
     if (url.endsWith('/health')) return jsonResponse({ status: 'ok' });
     return jsonResponse({ success: true, data: [] });
   }));
@@ -163,8 +166,9 @@ describe('protected routing and sessions', () => {
     await user.type(screen.getByLabelText('Password'), 'password123');
     await user.click(screen.getByRole('button', { name: 'Enter arcade →' }));
 
-    expect(await screen.findByRole('heading', { name: 'Arcade command center' })).toBeInTheDocument();
-    expect(await screen.findByRole('link', { name: /Users/i })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Modules' })).toBeInTheDocument();
+    expect(screen.queryByRole('navigation', { name: 'Main navigation' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Users/i })).not.toBeInTheDocument();
   });
 
   it('shows player names on admin bookings and only own rows on My Bookings', async () => {

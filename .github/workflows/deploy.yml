@@ -81,7 +81,7 @@ jobs:
           resources:
             - ../base
           images:
-          $(for service in web gateway identity catalog booking payment notification inventory analytics; do
+          $(for service in web gateway identity catalog booking payment notification inventory analytics staff; do
             printf '  - name: arcade/%s\n    newName: %s/arcade-%s-%s\n    newTag: %s\n' \
               "$service" "$ECR_REGISTRY" "${{ inputs.environment }}" "$service" "${{ inputs.image_tag }}"
           done)
@@ -99,6 +99,6 @@ jobs:
       - name: Wait for workloads
         shell: bash
         run: |
-          for service in web gateway identity catalog booking payment notification inventory analytics; do
+          for service in web gateway identity catalog booking payment notification inventory analytics staff; do
             kubectl -n arcade rollout status "deployment/$service" --timeout=5m
           done

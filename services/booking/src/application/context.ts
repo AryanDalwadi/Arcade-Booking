@@ -543,6 +543,9 @@ export function bookingRoutes(
     if (!staff && row.user_id !== auth.subject) {
       return res.status(403).json({ success: false, message: 'You can only view your own booking', code: 'BOOKING_FORBIDDEN' });
     }
+    if (staff && !(await staffCanSeeBooking(auth, row as Record<string, unknown>))) {
+      return res.status(403).json({ success: false, message: 'This booking is outside your assigned venues', code: 'VENUE_SCOPE_DENIED' });
+    }
     const [detailed] = await attachAddonLines(db, [row as Record<string, unknown>]);
     return res.json({ success: true, data: detailed });
   });
@@ -744,7 +747,8 @@ export function bookingRoutes(
       ? 'SELECT * FROM bookings WHERE user_id=$1 ORDER BY created_at DESC'
       : 'SELECT * FROM bookings ORDER BY created_at DESC';
     const rows = (await db.query(sql, values)).rows as Array<Record<string, unknown>>;
-    res.json({ success: true, data: await attachLatestCancellation(db, await attachAddonLines(db, rows)) });
+    const scoped = await scopeStaffBookings(auth, rows);
+    res.json({ success: true, data: await attachLatestCancellation(db, await attachAddonLines(db, scoped)) });
   });
   router.post('/party-quote', async (req, res) => {
     const input = createPartyBookingSchema.parse(req.body);
@@ -1986,6 +1990,43 @@ function canManageBooking(
   ownerId: string,
 ) {
   return roles.has('ADMIN') || roles.has('STAFF') || subject === ownerId;
+}
+
+async function staffVenueScope(auth: { subject: string; roles: { has(role: string): boolean } }) {
+  if (auth.roles.has('ADMIN')) return { admin: true, venueIds: [] as string[] };
+  if (!auth.roles.has('STAFF')) return { admin: false, venueIds: [] as string[] };
+  const { env } = await import('../config/env');
+  try {
+    const response = await fetch(`${env.STAFF_SERVICE_URL}/v1/internal/venue-scope/${auth.subject}`, {
+      headers: { 'x-internal-token': env.INTERNAL_SERVICE_TOKEN },
+    });
+    const body = await response.json() as { data?: { admin?: boolean; venueIds?: string[] } };
+    return { admin: Boolean(body.data?.admin), venueIds: body.data?.venueIds ?? [] };
+  } catch {
+    return { admin: false, venueIds: [] as string[] };
+  }
+}
+
+async function scopeStaffBookings(
+  auth: { subject: string; roles: { has(role: string): boolean } },
+  rows: Array<Record<string, unknown>>,
+) {
+  if (!auth.roles.has('STAFF') || auth.roles.has('ADMIN')) return rows;
+  const scope = await staffVenueScope(auth);
+  if (scope.admin) return rows;
+  return rows.filter((row) => {
+    const venueId = row.venue_id ? String(row.venue_id) : '';
+    return !venueId || scope.venueIds.includes(venueId);
+  });
+}
+
+async function staffCanSeeBooking(
+  auth: { subject: string; roles: { has(role: string): boolean } },
+  row: Record<string, unknown>,
+) {
+  if (auth.roles.has('ADMIN') || !auth.roles.has('STAFF')) return true;
+  const scoped = await scopeStaffBookings(auth, [row]);
+  return scoped.length === 1;
 }
 
 function editableStatus(status: string) {

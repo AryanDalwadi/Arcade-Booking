@@ -18,6 +18,7 @@ import { requireAnyRole } from '@arcade/service-auth';
 import { Postgres } from '../adapters/postgres';
 import { Env } from '../config/env';
 import { menuRoutes } from './menus';
+import { moduleRoutes } from './modules';
 
 type UserRow = {
   id: string;
@@ -37,7 +38,7 @@ type GroupRow = {
   active: boolean;
   members: string[];
 };
-const roleFilter = "ug.name IN ('CUSTOMER','STAFF','ADMIN')";
+const roleSql = `COALESCE(array_agg(DISTINCT CASE WHEN ug.name='ADMIN' THEN 'ADMIN' WHEN ug.name='CUSTOMER' THEN 'CUSTOMER' WHEN ug.id IS NOT NULL THEN 'STAFF' END) FILTER (WHERE ug.id IS NOT NULL), ARRAY['CUSTOMER']::text[])`;
 const SYSTEM_GROUP_NAMES = new Set(['CUSTOMER', 'STAFF', 'ADMIN']);
 
 function isReservedGroupName(name: string): boolean {
@@ -47,7 +48,7 @@ function isReservedGroupName(name: string): boolean {
 async function loadUserById(db: Postgres, id: string): Promise<UserRow | null> {
   const result = await db.query<UserRow>(
     `SELECT u.id,u.email,u.display_name,u.password_hash,u.active,u.created_at,
-     COALESCE(array_agg(DISTINCT ug.name) FILTER (WHERE ${roleFilter}), ARRAY['CUSTOMER']::text[]) roles,
+     ${roleSql} roles,
      (SELECT m.group_id FROM user_group_members m WHERE m.user_id=u.id LIMIT 1) group_id,
      (SELECT g.name FROM user_group_members m JOIN user_groups g ON g.id=m.group_id WHERE m.user_id=u.id LIMIT 1) group_name
      FROM users u
@@ -81,6 +82,175 @@ export async function bootstrapAdmin(db: Postgres, email?: string): Promise<bool
 export function identityRoutes(db: Postgres, env: Env): Router {
   const router = Router();
   router.use(menuRoutes(db));
+  router.use(moduleRoutes(db));
+  router.get('/internal/users/:id/staff-access', async (req, res) => {
+    if (!internalAllowed(req, env)) return internalDenied(res);
+    const { id } = userIdParamSchema.parse(req.params);
+    const user = await loadUserById(db, id);
+    if (!user) {
+      return res.status(404).json({ success: false, message: 'User was not found', code: 'USER_NOT_FOUND' });
+    }
+    const admin = user.roles.includes('ADMIN');
+    const modules = admin
+      ? await db.query<{ code: string }>('SELECT code FROM app_modules WHERE active = true ORDER BY priority, label')
+      : await db.query<{ code: string }>(
+        `SELECT DISTINCT m.code
+         FROM app_modules m
+         JOIN user_group_modules gm ON gm.module_id = m.id
+         JOIN user_group_members ugm ON ugm.group_id = gm.group_id
+         WHERE ugm.user_id = $1 AND m.active = true
+         ORDER BY m.code`,
+        [id],
+      );
+    const menus = admin
+      ? await db.query<{ url: string; can_all: boolean; can_add: boolean; can_delete: boolean; can_edit: boolean; can_details: boolean }>(
+        `SELECT url, true can_all, true can_add, true can_delete, true can_edit, true can_details
+         FROM menus WHERE active = true`,
+      )
+      : await db.query<{ url: string; can_all: boolean; can_add: boolean; can_delete: boolean; can_edit: boolean; can_details: boolean }>(
+        `SELECT m.url,
+                bool_or(r.can_all) can_all,
+                bool_or(r.can_add) can_add,
+                bool_or(r.can_delete) can_delete,
+                bool_or(r.can_edit) can_edit,
+                bool_or(r.can_details) can_details
+         FROM menus m
+         JOIN (
+           SELECT menu_id, can_all, can_add, can_delete, can_edit, can_details
+           FROM menu_rights WHERE role = ANY($2::text[])
+           UNION ALL
+           SELECT g.menu_id, g.can_all, g.can_add, g.can_delete, g.can_edit, g.can_details
+           FROM group_menu_rights g
+           JOIN user_group_members ugm ON ugm.group_id = g.group_id
+           WHERE ugm.user_id = $1
+         ) r ON r.menu_id = m.id
+         WHERE m.active = true
+         GROUP BY m.url`,
+        [id, user.roles],
+      );
+    return res.json({
+      success: true,
+      data: {
+        admin,
+        active: user.active,
+        modules: modules.rows.map((row) => row.code),
+        menus: menus.rows.map((row) => ({
+          url: row.url,
+          canAll: row.can_all,
+          canAdd: row.can_add,
+          canDelete: row.can_delete,
+          canEdit: row.can_edit,
+          canDetails: row.can_details,
+        })),
+      },
+    });
+  });
+  router.get('/internal/staff-users', async (req, res) => {
+    if (!internalAllowed(req, env)) return internalDenied(res);
+    const result = await db.query<UserRow>(
+      `SELECT u.id,u.email,u.display_name,u.password_hash,u.active,u.created_at,
+       ${roleSql} roles,
+       (SELECT m.group_id FROM user_group_members m WHERE m.user_id=u.id LIMIT 1) group_id,
+       (SELECT g.name FROM user_group_members m JOIN user_groups g ON g.id=m.group_id WHERE m.user_id=u.id LIMIT 1) group_name
+       FROM users u
+       LEFT JOIN user_group_members m ON m.user_id=u.id
+       LEFT JOIN user_groups ug ON ug.id=m.group_id
+       GROUP BY u.id
+       HAVING ${roleSql} && ARRAY['STAFF']::text[]
+       ORDER BY u.created_at`,
+    );
+    return res.json({ success: true, data: result.rows.map(publicUser) });
+  });
+  router.get('/internal/users/:id', async (req, res) => {
+    if (!internalAllowed(req, env)) return internalDenied(res);
+    const { id } = userIdParamSchema.parse(req.params);
+    const user = await loadUserById(db, id);
+    if (!user) {
+      return res.status(404).json({ success: false, message: 'User was not found', code: 'USER_NOT_FOUND' });
+    }
+    return res.json({ success: true, data: publicUser(user) });
+  });
+  router.post('/internal/staff-logins', async (req, res) => {
+    if (!internalAllowed(req, env)) return internalDenied(res);
+    const input = createUserAdminSchema.parse(req.body);
+    const groupId = typeof req.body?.groupId === 'string' ? req.body.groupId : null;
+    if (groupId) {
+      const group = await db.query<{ name: string }>('SELECT name FROM user_groups WHERE id=$1', [groupId]);
+      if (!group.rows[0]) {
+        return res.status(404).json({ success: false, message: 'User group was not found', code: 'GROUP_NOT_FOUND' });
+      }
+      if (group.rows[0].name === 'ADMIN' || group.rows[0].name === 'CUSTOMER') {
+        return res.status(403).json({
+          success: false,
+          message: 'Staff logins cannot be assigned to ADMIN or CUSTOMER',
+          code: 'STAFF_GROUP_REQUIRED',
+        });
+      }
+    }
+    const passwordHash = await bcrypt.hash(input.password, 12);
+    const created = await db.transaction(async (client) => {
+      const inserted = await client.query<UserRow>(
+        `INSERT INTO users(email,display_name,password_hash,active) VALUES($1,$2,$3,$4)
+         ON CONFLICT(email) DO NOTHING
+         RETURNING id,email,display_name,password_hash,active,created_at,
+           ARRAY['STAFF']::text[] roles, NULL::uuid group_id, NULL::text group_name`,
+        [input.email.toLowerCase(), input.displayName, passwordHash, input.active ?? true],
+      );
+      const user = inserted.rows[0];
+      if (!user) return null;
+      const staffGroup = groupId
+        ? { id: groupId }
+        : (await client.query<{ id: string }>("SELECT id FROM user_groups WHERE name='STAFF'")).rows[0];
+      if (staffGroup) {
+        await client.query(
+          'INSERT INTO user_group_members(group_id,user_id) VALUES($1,$2) ON CONFLICT DO NOTHING',
+          [staffGroup.id, user.id],
+        );
+      }
+      return user;
+    });
+    if (!created) {
+      const existing = await db.query<UserRow>(
+        `SELECT u.id,u.email,u.display_name,u.password_hash,u.active,u.created_at,
+         ${roleSql} roles,
+         (SELECT m.group_id FROM user_group_members m WHERE m.user_id=u.id LIMIT 1) group_id,
+         (SELECT g.name FROM user_group_members m JOIN user_groups g ON g.id=m.group_id WHERE m.user_id=u.id LIMIT 1) group_name
+         FROM users u
+         LEFT JOIN user_group_members m ON m.user_id=u.id
+         LEFT JOIN user_groups ug ON ug.id=m.group_id
+         WHERE u.email=$1 GROUP BY u.id`,
+        [input.email.toLowerCase()],
+      );
+      if (existing.rows[0]) {
+        return res.status(200).json({ success: true, data: publicUser(existing.rows[0]), reused: true });
+      }
+      return res.status(409).json({
+        success: false,
+        message: 'Email is already registered',
+        code: 'EMAIL_ALREADY_REGISTERED',
+      });
+    }
+    const user = await loadUserById(db, created.id);
+    return res.status(201).json({ success: true, data: publicUser(user ?? created) });
+  });
+  router.patch('/internal/users/:id', async (req, res) => {
+    if (!internalAllowed(req, env)) return internalDenied(res);
+    const { id } = userIdParamSchema.parse(req.params);
+    const input = updateUserSchema.parse(req.body);
+    const existing = await loadUserById(db, id);
+    if (!existing) {
+      return res.status(404).json({ success: false, message: 'User was not found', code: 'USER_NOT_FOUND' });
+    }
+    const nextDisplayName = input.displayName ?? existing.display_name;
+    const nextActive = input.active ?? existing.active;
+    const passwordHash = input.password ? await bcrypt.hash(input.password, 12) : existing.password_hash;
+    await db.query(
+      'UPDATE users SET display_name=$2, active=$3, password_hash=$4 WHERE id=$1',
+      [id, nextDisplayName, nextActive, passwordHash],
+    );
+    const user = await loadUserById(db, id);
+    return res.json({ success: true, data: publicUser(user!) });
+  });
   router.post('/auth/register', async (req, res) => {
     const input = registerUserSchema.parse(req.body);
     const passwordHash = await bcrypt.hash(input.password, 12);
@@ -115,7 +285,7 @@ export function identityRoutes(db: Postgres, env: Env): Router {
     const input = loginSchema.parse(req.body);
     const result = await db.query<UserRow>(
       `SELECT u.id,u.email,u.display_name,u.password_hash,u.active,u.created_at,
-       COALESCE(array_agg(DISTINCT ug.name) FILTER (WHERE ${roleFilter}), ARRAY['CUSTOMER']::text[]) roles,
+       ${roleSql} roles,
        (SELECT m.group_id FROM user_group_members m WHERE m.user_id=u.id LIMIT 1) group_id,
        (SELECT g.name FROM user_group_members m JOIN user_groups g ON g.id=m.group_id WHERE m.user_id=u.id LIMIT 1) group_name
        FROM users u LEFT JOIN user_group_members m ON m.user_id=u.id
@@ -140,7 +310,7 @@ export function identityRoutes(db: Postgres, env: Env): Router {
   router.get('/users', requireAnyRole('ADMIN', 'STAFF'), async (_req, res) => {
     const result = await db.query<UserRow>(
       `SELECT u.id,u.email,u.display_name,u.password_hash,u.active,u.created_at,
-       COALESCE(array_agg(DISTINCT ug.name) FILTER (WHERE ${roleFilter}), ARRAY['CUSTOMER']::text[]) roles,
+       ${roleSql} roles,
        (SELECT m.group_id FROM user_group_members m WHERE m.user_id=u.id LIMIT 1) group_id,
        (SELECT g.name FROM user_group_members m JOIN user_groups g ON g.id=m.group_id WHERE m.user_id=u.id LIMIT 1) group_name
        FROM users u
@@ -441,6 +611,18 @@ export function identityRoutes(db: Postgres, env: Env): Router {
     return res.status(204).send();
   });
   return router;
+}
+
+function internalAllowed(req: { header: (name: string) => string | undefined }, env: Env): boolean {
+  return req.header('x-internal-token') === env.INTERNAL_SERVICE_TOKEN;
+}
+
+function internalDenied(res: { status: (code: number) => { json: (body: unknown) => unknown } }) {
+  return res.status(403).json({
+    success: false,
+    message: 'Internal service token is required',
+    code: 'INTERNAL_TOKEN_REQUIRED',
+  });
 }
 
 function publicUser(row: UserRow) {

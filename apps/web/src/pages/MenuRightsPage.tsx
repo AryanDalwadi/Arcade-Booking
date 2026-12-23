@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
-import type { Menu, UserRole } from '@arcade/contracts';
+import type { Menu, UserGroup, UserRole } from '@arcade/contracts';
+import { api } from '../api';
 import { FilterBar, FilterSelect } from '../components/FilterBar';
 import {
   AppCheckbox,
@@ -52,6 +53,8 @@ export function MenuRightsPage() {
   const { menus, menusStatus, menusError, rightsStatus, rightsError, saveStatus, saveError } =
     useAppSelector((state) => state.menus);
   const [role, setRole] = useState<UserRole>('ADMIN');
+  const [groupId, setGroupId] = useState('');
+  const [groups, setGroups] = useState<UserGroup[]>([]);
   const [loadedRole, setLoadedRole] = useState<UserRole | null>(null);
   const [draft, setDraft] = useState<Record<string, Flags>>({});
   const [openIds, setOpenIds] = useState<string[]>([]);
@@ -61,9 +64,13 @@ export function MenuRightsPage() {
 
   async function load() {
     setSuccessMessage(null);
+    const groupList = await api<{ success: true; data: UserGroup[] }>('/api/identity/user-groups');
+    setGroups(groupList.data);
     const [menuList, matrix] = await Promise.all([
       dispatch(fetchMenus()).unwrap(),
-      dispatch(fetchMenuRights(role)).unwrap(),
+      groupId
+        ? api<{ success: true; data: { rights: Array<{ menuId: string } & Flags> } }>(`/api/identity/group-menu-rights?groupId=${groupId}`).then((body) => body.data)
+        : dispatch(fetchMenuRights(role)).unwrap(),
     ]);
     const next: Record<string, Flags> = {};
     for (const menu of menuList) {
@@ -115,10 +122,21 @@ export function MenuRightsPage() {
   }
 
   async function save() {
-    if (!loadedRole) return;
+    if (!loadedRole && !groupId) return;
     try {
+      if (groupId) {
+        await api('/api/identity/group-menu-rights', {
+          method: 'PUT',
+          body: JSON.stringify({
+            groupId,
+            rights: menus.map((menu) => ({ menuId: menu.id, ...(draft[menu.id] ?? emptyFlags()) })),
+          }),
+        });
+        setSuccessMessage('Menu rights saved for the selected group.');
+        return;
+      }
       await dispatch(saveMenuRights({
-        role: loadedRole,
+        role: loadedRole!,
         rights: menus.map((menu) => ({ menuId: menu.id, ...(draft[menu.id] ?? emptyFlags()) })),
       })).unwrap();
       setSuccessMessage(`Menu rights saved for ${loadedRole}.`);
@@ -150,12 +168,20 @@ export function MenuRightsPage() {
             <FilterSelect
               label="User Role"
               value={role}
-              onChange={(value) => setRole(value as UserRole)}
+              onChange={(value) => { setRole(value as UserRole); setGroupId(''); }}
               options={[
                 { value: 'ADMIN', label: 'Admin' },
                 { value: 'STAFF', label: 'Staff' },
                 { value: 'CUSTOMER', label: 'Customer' },
               ]}
+            />
+          </div>
+          <div className="min-w-[220px] flex-1">
+            <FilterSelect
+              label="User Group"
+              value={groupId}
+              onChange={setGroupId}
+              options={[{ value: '', label: 'Role rights' }, ...groups.map((group) => ({ value: group.id, label: group.name }))]}
             />
           </div>
           <button

@@ -14,7 +14,7 @@ export function canManageIdentity(user: SessionUser | null | undefined): boolean
 }
 
 export function homeFor(user: SessionUser): string {
-  return canAccessAdmin(user) ? '/admin/dashboard' : '/app/dashboard';
+  return canAccessAdmin(user) ? '/admin/modules' : '/app/dashboard';
 }
 
 export function canOpenPath(user: SessionUser, path: string): boolean {
