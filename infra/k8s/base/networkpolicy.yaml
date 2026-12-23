@@ -43,7 +43,7 @@ metadata:
 spec:
   podSelector:
     matchExpressions:
-      - { key: app, operator: In, values: [identity, catalog, booking, payment, analytics] }
+      - { key: app, operator: In, values: [identity, catalog, booking, payment, analytics, staff] }
   policyTypes: [Ingress]
   ingress:
     - from:
@@ -65,5 +65,53 @@ spec:
     - from:
         - podSelector:
             matchLabels: { app: booking }
+      ports:
+        - { protocol: TCP, port: http }
+---
+# Booking scopes staff lists by assigned venues.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-booking-to-staff
+spec:
+  podSelector:
+    matchLabels: { app: staff }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: { app: booking }
+      ports:
+        - { protocol: TCP, port: http }
+---
+# Staff reads users and writes staff logins through identity.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-staff-to-identity
+spec:
+  podSelector:
+    matchLabels: { app: identity }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: { app: staff }
+      ports:
+        - { protocol: TCP, port: http }
+---
+# Staff validates venues and hours through catalog.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-staff-to-catalog
+spec:
+  podSelector:
+    matchLabels: { app: catalog }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: { app: staff }
       ports:
         - { protocol: TCP, port: http }

@@ -189,6 +189,27 @@ describe('API gateway', () => {
     expect(await response.json()).toEqual({ email: 'player@example.com' });
   });
 
+  it('blocks customers and internal staff routes at the gateway', async () => {
+    const upstream = await serveUpstream((_request, response) => {
+      response.setHeader('content-type', 'application/json');
+      response.end(JSON.stringify({ success: true, data: [] }));
+    });
+    const secret = 'a-test-secret-with-32-characters';
+    const origin = await serve({ STAFF_SERVICE_URL: upstream, JWT_SECRET: secret });
+    const customer = jwt.sign({ sub: 'customer-1', roles: ['CUSTOMER'] }, secret);
+    const staff = jwt.sign({ sub: 'staff-1', roles: ['STAFF'] }, secret);
+
+    expect((await fetch(`${origin}/api/staff/dashboard`, {
+      headers: { authorization: `Bearer ${customer}` },
+    })).status).toBe(403);
+    expect((await fetch(`${origin}/api/staff/internal/venue-scope/staff-1`, {
+      headers: { authorization: `Bearer ${staff}` },
+    })).status).toBe(404);
+    expect((await fetch(`${origin}/api/staff/me`, {
+      headers: { authorization: `Bearer ${staff}` },
+    })).status).toBe(200);
+  });
+
   it('reserves identity group mutations for administrators', async () => {
     const secret = 'a-test-secret-with-32-characters';
     const origin = await serve({ JWT_SECRET: secret });

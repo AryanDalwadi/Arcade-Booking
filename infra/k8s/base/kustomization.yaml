@@ -42,3 +42,6 @@ images:
   - name: arcade/analytics
     newName: ghcr.io/OWNER/arcade-analytics
     newTag: replace-me-with-git-sha
+  - name: arcade/staff
+    newName: ghcr.io/OWNER/arcade-staff
+    newTag: replace-me-with-git-sha

@@ -12,6 +12,8 @@ import { DashboardPage } from './pages/DashboardPage';
 import { AnalyticsPage } from './pages/AnalyticsPage';
 import { CouponsPage } from './pages/CouponsPage';
 import { LoyaltyPage } from './pages/LoyaltyPage';
+import { ModulesPage } from './pages/ModulesPage';
+import { StaffPages } from './pages/StaffPages';
 import { ForbiddenPage } from './pages/ForbiddenPage';
 import { AddonsPage } from './pages/AddonsPage';
 import { InclusionsPage } from './pages/InclusionsPage';
@@ -50,8 +52,18 @@ export default function App() {
         <Route path="bookings" element={<BookingsPage portal="customer" />} />
       </Route>
       <Route path="/admin" element={<PortalLayout portal="admin" />}>
-        <Route index element={<Navigate to="dashboard" replace />} />
+        <Route index element={<Navigate to="modules" replace />} />
+        <Route path="modules" element={<ModulesPage />} />
         <Route path="dashboard" element={<DashboardPage portal="admin" />} />
+        <Route path="staff" element={<StaffPages view="dashboard" />} />
+        <Route path="staff/directory" element={<StaffPages view="directory" />} />
+        <Route path="staff/assignments" element={<StaffPages view="assignments" />} />
+        <Route path="staff/shifts" element={<StaffPages view="shifts" />} />
+        <Route path="staff/leave" element={<StaffPages view="leave" />} />
+        <Route path="staff/attendance" element={<StaffPages view="attendance" />} />
+        <Route path="staff/tasks" element={<StaffPages view="tasks" />} />
+        <Route path="staff/me" element={<StaffPages view="me" />} />
+        <Route path="staff/:id" element={<StaffPages view="profile" />} />
         <Route path="analytics" element={<AnalyticsPage />} />
         <Route path="users" element={<UsersPage />} />
         <Route path="user-groups" element={<UserGroupsPage />} />

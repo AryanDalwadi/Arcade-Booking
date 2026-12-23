@@ -1,8 +1,10 @@
 import { Router, type Request, type Response } from 'express';
 import {
   createMenuSchema,
+  groupMenuRightsQuerySchema,
   menuIdParamSchema,
   menuRightsQuerySchema,
+  replaceGroupMenuRightsSchema,
   replaceMenuRightsSchema,
   updateMenuSchema,
   type UserRole,
@@ -68,7 +70,8 @@ export function menuRoutes(db: Postgres): Router {
     if (!context) return unauthorized(res);
     const menus = await loadMenus(db, true);
     const rights = await loadRights(db, [...context.roles]);
-    const visible = resolveAccess(menus, rights, context.roles);
+    const groupRights = await loadGroupRights(db, context.subject);
+    const visible = resolveAccess(menus, rights, context.roles, groupRights);
     return res.json({ success: true, data: visible.map(publicAccess) });
   });
 
@@ -220,6 +223,73 @@ export function menuRoutes(db: Postgres): Router {
     return res.json({ success: true, data: { role: input.role, rights: stored.map(publicRight) } });
   });
 
+  router.get('/group-menu-rights', requireAuth, async (req, res) => {
+    if (!(await allowScreen(db, req, RIGHTS_SCREEN, 'details'))) return denied(res);
+    const { groupId } = groupMenuRightsQuerySchema.parse(req.query);
+    const rights = await db.query<RightRow & { group_id: string }>(
+      `SELECT menu_id, group_id, can_all, can_add, can_delete, can_edit, can_details
+       FROM group_menu_rights WHERE group_id = $1`,
+      [groupId],
+    );
+    return res.json({
+      success: true,
+      data: {
+        groupId,
+        rights: rights.rows.map((row) => ({ menuId: row.menu_id, groupId: row.group_id, ...flagsFromRow({ ...row, role: 'STAFF' }) })),
+      },
+    });
+  });
+
+  router.put('/group-menu-rights', requireAuth, async (req, res) => {
+    if (!(await allowScreen(db, req, RIGHTS_SCREEN, 'edit'))) return denied(res);
+    const input = replaceGroupMenuRightsSchema.parse(req.body);
+    const ids = [...new Set(input.rights.map((right) => right.menuId))];
+    if (ids.length > 0) {
+      const found = await db.query<{ id: string }>(
+        'SELECT id FROM menus WHERE id = ANY($1::uuid[])',
+        [ids],
+      );
+      if (found.rows.length !== ids.length) {
+        return res.status(400).json({
+          success: false,
+          message: 'One or more menus were not found',
+          code: 'MENU_NOT_FOUND',
+        });
+      }
+    }
+    const stored = await db.transaction(async (client) => {
+      await client.query('DELETE FROM group_menu_rights WHERE group_id = $1', [input.groupId]);
+      const saved: Array<RightRow & { group_id: string }> = [];
+      for (const right of input.rights) {
+        const flags = normalizeFlags(right);
+        if (!anyFlag(flags)) continue;
+        await client.query(
+          `INSERT INTO group_menu_rights(group_id, menu_id, can_all, can_add, can_delete, can_edit, can_details)
+           VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+          [input.groupId, right.menuId, flags.canAll, flags.canAdd, flags.canDelete, flags.canEdit, flags.canDetails],
+        );
+        saved.push({
+          menu_id: right.menuId,
+          group_id: input.groupId,
+          role: 'STAFF',
+          can_all: flags.canAll,
+          can_add: flags.canAdd,
+          can_delete: flags.canDelete,
+          can_edit: flags.canEdit,
+          can_details: flags.canDetails,
+        });
+      }
+      return saved;
+    });
+    return res.json({
+      success: true,
+      data: {
+        groupId: input.groupId,
+        rights: stored.map((row) => ({ menuId: row.menu_id, groupId: row.group_id, ...flagsFromRow(row) })),
+      },
+    });
+  });
+
   return router;
 }
 
@@ -248,6 +318,17 @@ async function loadRights(db: Postgres, roles: string[]): Promise<RightRow[]> {
   return result.rows;
 }
 
+async function loadGroupRights(db: Postgres, userId: string): Promise<RightRow[]> {
+  const result = await db.query<RightRow>(
+    `SELECT gmr.menu_id, 'STAFF'::text AS role, gmr.can_all, gmr.can_add, gmr.can_delete, gmr.can_edit, gmr.can_details
+     FROM group_menu_rights gmr
+     JOIN user_group_members ugm ON ugm.group_id = gmr.group_id
+     WHERE ugm.user_id = $1`,
+    [userId],
+  );
+  return result.rows;
+}
+
 async function allowScreen(db: Postgres, req: Request, url: string, action: MenuAction): Promise<boolean> {
   const context = readAuthContext(req);
   if (!context) return false;
@@ -259,7 +340,8 @@ async function allowScreen(db: Postgres, req: Request, url: string, action: Menu
   if (!menu) return context.roles.has('ADMIN');
   if (context.roles.has('ADMIN') && menu.sys_admin) return true;
   const rights = await loadRights(db, [...context.roles]);
-  return rights.some((right) => right.menu_id === menu.id && grants(flagsFromRow(right), action));
+  const groupRights = await loadGroupRights(db, context.subject);
+  return [...rights, ...groupRights].some((right) => right.menu_id === menu.id && grants(flagsFromRow(right), action));
 }
 
 async function validateParent(db: Postgres, parentId: string | null, selfId: string | null) {
@@ -301,9 +383,14 @@ async function validateParent(db: Postgres, parentId: string | null, selfId: str
   return null;
 }
 
-function resolveAccess(menus: MenuRow[], rights: RightRow[], roles: ReadonlySet<UserRole>) {
+function resolveAccess(
+  menus: MenuRow[],
+  rights: RightRow[],
+  roles: ReadonlySet<UserRole>,
+  groupRights: RightRow[] = [],
+) {
   const rightsByMenu = new Map<string, RightRow[]>();
-  for (const right of rights) {
+  for (const right of [...rights, ...groupRights]) {
     const list = rightsByMenu.get(right.menu_id) ?? [];
     list.push(right);
     rightsByMenu.set(right.menu_id, list);
@@ -316,7 +403,8 @@ function resolveAccess(menus: MenuRow[], rights: RightRow[], roles: ReadonlySet<
       flags = fullFlags();
     } else {
       for (const right of rightsByMenu.get(menu.id) ?? []) {
-        if (!roles.has(right.role)) continue;
+        if (right.role !== 'STAFF' && !roles.has(right.role)) continue;
+        if (right.role === 'STAFF' && !roles.has('STAFF') && !roles.has('ADMIN')) continue;
         flags = mergeFlags(flags, flagsFromRow(right));
       }
     }

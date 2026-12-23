@@ -19,6 +19,7 @@ const services = [
   ['inventory', 'INVENTORY_SERVICE_URL'],
   ['analytics', 'ANALYTICS_SERVICE_URL'],
   ['loyalty', 'LOYALTY_SERVICE_URL'],
+  ['staff', 'STAFF_SERVICE_URL'],
 ] as const;
 
 export function createApp(
@@ -84,6 +85,15 @@ export function createApp(
       : adminOnly(request, response, next));
   app.use('/api/identity/menus', staffOrAdmin);
   app.use('/api/identity/menu-rights', staffOrAdmin);
+  app.use('/api/identity/modules', staffOrAdmin);
+  app.use('/api/identity/group-menu-rights', staffOrAdmin);
+  app.use('/api/identity/internal', (_request, response) => {
+    response.status(404).json({ success: false, message: 'Route not found', code: 'NOT_FOUND' });
+  });
+  app.use('/api/staff/internal', (_request, response) => {
+    response.status(404).json({ success: false, message: 'Route not found', code: 'NOT_FOUND' });
+  });
+  app.use('/api/staff', staffOrAdmin);
   app.use('/api/catalog', (request, response, next) => {
     const path = request.path.startsWith('/api/catalog')
       ? request.path.slice('/api/catalog'.length) || '/'

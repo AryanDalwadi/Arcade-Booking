@@ -56,7 +56,8 @@ services:
         notification:notification_app:${NOTIFICATION_DB_PASSWORD:-notification_local},
         inventory:inventory_app:${INVENTORY_DB_PASSWORD:-inventory_local},
         analytics:analytics_app:${ANALYTICS_DB_PASSWORD:-analytics_local},
-        loyalty:loyalty_app:${LOYALTY_DB_PASSWORD:-loyalty_local}
+        loyalty:loyalty_app:${LOYALTY_DB_PASSWORD:-loyalty_local},
+        staff:staff_app:${STAFF_DB_PASSWORD:-staff_local}
     volumes:
       - postgres-data:/var/lib/postgresql/data
       - ./postgres/init:/docker-entrypoint-initdb.d:ro
@@ -211,6 +212,7 @@ services:
       INVENTORY_SERVICE_URL: http://inventory:4106
       ANALYTICS_SERVICE_URL: http://analytics:4107
       LOYALTY_SERVICE_URL: http://loyalty:4108
+      STAFF_SERVICE_URL: http://staff:4109
       # Shared counters across gateway replicas. Redis outage fails open.
       RATE_LIMIT_STORE: redis
     ports: ["4000:8080"]
@@ -242,6 +244,7 @@ services:
         JWT_ISSUER: arcade-identity,
         JWT_AUDIENCE: arcade-web,
         BOOTSTRAP_ADMIN_EMAIL: "${BOOTSTRAP_ADMIN_EMAIL:-milestone-ui-2259@example.com}",
+        INTERNAL_SERVICE_TOKEN: "${INTERNAL_SERVICE_TOKEN:-local-internal-service-token}",
       }
 
   catalog:
@@ -286,6 +289,8 @@ services:
         IDENTITY_SERVICE_URL: "http://identity:4101",
         INVENTORY_SERVICE_URL: "http://inventory:4106",
         LOYALTY_SERVICE_URL: "http://loyalty:4108",
+        STAFF_SERVICE_URL: "http://staff:4109",
+        INTERNAL_SERVICE_TOKEN: "${INTERNAL_SERVICE_TOKEN:-local-internal-service-token}",
         PAYMENT_SERVICE_URL: "http://payment:4104",
         CLOUDINARY_CLOUD_NAME: "${CLOUDINARY_CLOUD_NAME:-}",
         CLOUDINARY_API_KEY: "${CLOUDINARY_API_KEY:-}",
@@ -403,6 +408,66 @@ services:
         <<: *service-environment,
         PORT: "4108",
         DATABASE_URL: "postgres://loyalty_app:${LOYALTY_DB_PASSWORD:-loyalty_local}@postgres:5432/loyalty",
+      }
+
+  postgres-staff-init:
+    image: postgres:17-alpine
+    restart: "no"
+    networks: [data]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: ${POSTGRES_ADMIN_PASSWORD:-local_admin_only}
+      STAFF_DB_PASSWORD: ${STAFF_DB_PASSWORD:-staff_local}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        psql -h postgres -U postgres -d postgres -v ON_ERROR_STOP=1 <<SQL
+        SELECT format('CREATE ROLE staff_app LOGIN PASSWORD %L', '${STAFF_DB_PASSWORD:-staff_local}')
+        WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'staff_app') \\gexec
+        SELECT 'CREATE DATABASE staff OWNER staff_app'
+        WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'staff') \\gexec
+        GRANT ALL PRIVILEGES ON DATABASE staff TO staff_app;
+        SQL
+
+  staff:
+    <<: *node-service
+    build:
+      {
+        context: ..,
+        dockerfile: infra/docker/node.Dockerfile,
+        args:
+          {
+            WORKSPACE: "@arcade/staff-service",
+            SERVICE_PATH: services/staff,
+            GIT_SHA: "${GIT_SHA:-local}",
+          },
+      }
+    depends_on:
+      postgres:
+        condition: service_healthy
+      postgres-staff-init:
+        condition: service_completed_successfully
+      kafka-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      identity:
+        condition: service_started
+      catalog:
+        condition: service_started
+    environment:
+      {
+        <<: *service-environment,
+        PORT: "4109",
+        DATABASE_URL: "postgres://staff_app:${STAFF_DB_PASSWORD:-staff_local}@postgres:5432/staff",
+        IDENTITY_SERVICE_URL: "http://identity:4101",
+        CATALOG_SERVICE_URL: "http://catalog:4102",
+        INTERNAL_SERVICE_TOKEN: "${INTERNAL_SERVICE_TOKEN:-local-internal-service-token}",
+        CLOUDINARY_CLOUD_NAME: "${CLOUDINARY_CLOUD_NAME:-}",
+        CLOUDINARY_API_KEY: "${CLOUDINARY_API_KEY:-}",
+        CLOUDINARY_API_SECRET: "${CLOUDINARY_API_SECRET:-}",
       }
 
 networks:

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import type { UserGroup } from '@arcade/contracts';
+import type { AppModule, UserGroup } from '@arcade/contracts';
+import { api } from '../api';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { FilterBar, FilterTextInput } from '../components/FilterBar';
 import { Modal } from '../components/Modal';
@@ -50,6 +51,9 @@ export function UserGroupsPage() {
   const [selectedGroup, setSelectedGroup] = useState<UserGroup | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<UserGroup | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [moduleGroup, setModuleGroup] = useState<UserGroup | null>(null);
+  const [modules, setModules] = useState<AppModule[]>([]);
+  const [selectedModules, setSelectedModules] = useState<string[]>([]);
 
   const [name, setName] = useState('');
   const [systemAdmin, setSystemAdmin] = useState(false);
@@ -118,6 +122,26 @@ export function UserGroupsPage() {
     } catch {
       // saveError in slice
     }
+  }
+
+  async function openModules(group: UserGroup) {
+    const [catalog, assigned] = await Promise.all([
+      api<{ success: true; data: AppModule[] }>('/api/identity/modules'),
+      api<{ success: true; data: { moduleIds: string[] } }>(`/api/identity/user-groups/${group.id}/modules`),
+    ]);
+    setModules(catalog.data);
+    setSelectedModules(assigned.data.moduleIds);
+    setModuleGroup(group);
+  }
+
+  async function saveModules() {
+    if (!moduleGroup) return;
+    await api(`/api/identity/user-groups/${moduleGroup.id}/modules`, {
+      method: 'PUT',
+      body: JSON.stringify({ moduleIds: selectedModules }),
+    });
+    setSuccessMessage('Module assignment saved.');
+    setModuleGroup(null);
   }
 
   async function confirmDelete() {
@@ -193,6 +217,7 @@ export function UserGroupsPage() {
                     <td className={cellClass}>
                       <div className="flex flex-wrap gap-x-3 gap-y-1">
                         {canEdit && <button type="button" className={textButtonClass} onClick={() => openEdit(group)}>Edit</button>}
+                        {canEdit && <button type="button" className={textButtonClass} onClick={() => void openModules(group)}>Modules</button>}
                         {canDelete && !isSystemGroupName(group.name) && (
                           <button type="button" className={textButtonClass} onClick={() => setDeleteTarget(group)}>Delete</button>
                         )}
@@ -261,6 +286,29 @@ export function UserGroupsPage() {
           />
           {saveError && <div className={errorClass} role="alert">{saveError}</div>}
         </form>
+      </Modal>
+
+      <Modal
+        open={moduleGroup !== null}
+        title={moduleGroup ? `Modules for ${moduleGroup.name}` : 'Modules'}
+        onClose={() => setModuleGroup(null)}
+        footer={(
+          <>
+            <button type="button" className={secondaryButtonClass()} onClick={() => setModuleGroup(null)}>Cancel</button>
+            <button type="button" className={primaryButtonClass('w-auto min-w-[88px]')} onClick={() => void saveModules()}>Save</button>
+          </>
+        )}
+      >
+        <div className="grid gap-2">
+          {modules.map((module) => (
+            <CheckboxField
+              key={module.id}
+              label={module.label}
+              checked={selectedModules.includes(module.id)}
+              onChange={(checked) => setSelectedModules((current) => checked ? [...current, module.id] : current.filter((id) => id !== module.id))}
+            />
+          ))}
+        </div>
       </Modal>
 
       <ConfirmDialog

@@ -315,3 +315,37 @@ items:
     kind: Service
     metadata: { name: analytics }
     spec: { selector: { app: analytics }, ports: [{ name: http, port: 4107, targetPort: http }] }
+
+  - apiVersion: apps/v1
+    kind: Deployment
+    metadata: { name: staff, labels: { app: staff } }
+    spec:
+      replicas: 2
+      strategy: *rolling
+      selector: { matchLabels: { app: staff } }
+      template:
+        metadata: { labels: { app: staff } }
+        spec:
+          terminationGracePeriodSeconds: 20
+          automountServiceAccountToken: false
+          securityContext: { runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
+          volumes: *tmpVolumes
+          containers:
+            - name: staff
+              image: arcade/staff:placeholder
+              ports: [{ name: http, containerPort: 4109 }]
+              env:
+                - { name: PORT, value: "4109" }
+                - name: DATABASE_URL
+                  valueFrom: { secretKeyRef: { name: arcade-secrets, key: STAFF_DATABASE_URL } }
+              envFrom: *serviceEnv
+              volumeMounts: *tmpMount
+              startupProbe: *startup
+              readinessProbe: *ready
+              livenessProbe: *live
+              resources: *serviceResources
+              securityContext: *containerSecurity
+  - apiVersion: v1
+    kind: Service
+    metadata: { name: staff }
+    spec: { selector: { app: staff }, ports: [{ name: http, port: 4109, targetPort: http }] }

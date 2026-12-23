@@ -40,7 +40,19 @@ export function PortalLayout({ portal }: { portal: 'customer' | 'admin' }) {
   ) {
     return <Navigate to="/forbidden" replace />;
   }
-  const adminTree = buildMenuTree(menuAccess);
+  const adminTree = buildMenuTree(menuAccess).filter((node) => node.url !== '/admin/modules');
+  const moduleLauncher = portal === 'admin' && (location.pathname.replace(/\/$/, '') || '/admin') === '/admin/modules';
+
+  if (moduleLauncher) {
+    return (
+      <div className="flex min-h-screen flex-col">
+        <AccountMenu user={user} />
+        <main className="min-w-0 flex-1 overflow-auto px-[clamp(24px,5vw,72px)] py-[42px] max-sm:px-4 max-sm:py-7">
+          <Outlet />
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className="grid min-h-screen grid-cols-[272px_minmax(0,1fr)] max-lg:grid-cols-[76px_minmax(0,1fr)]">
@@ -62,7 +74,7 @@ export function PortalLayout({ portal }: { portal: 'customer' | 'admin' }) {
         </nav>
       </aside>
       <div className="flex min-w-0 flex-col">
-        <AccountMenu user={user} />
+        <AccountMenu user={user} showModulesLink={portal === 'admin'} />
         <main className="min-w-0 overflow-auto px-[clamp(24px,5vw,72px)] py-[42px] max-sm:px-4 max-sm:py-7">
           <Outlet />
         </main>
@@ -71,7 +83,7 @@ export function PortalLayout({ portal }: { portal: 'customer' | 'admin' }) {
   );
 }
 
-export function AccountMenu({ user }: { user: SessionUser }) {
+export function AccountMenu({ user, showModulesLink = false }: { user: SessionUser; showModulesLink?: boolean }) {
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
@@ -101,7 +113,12 @@ export function AccountMenu({ user }: { user: SessionUser }) {
   }
 
   return (
-    <header className="sticky top-0 z-30 flex items-center justify-end border-b border-line bg-void-deep/95 px-[clamp(24px,5vw,72px)] py-3 max-sm:px-4">
+    <header className="sticky top-0 z-30 flex items-center justify-between gap-3 border-b border-line bg-void-deep/95 px-[clamp(24px,5vw,72px)] py-3 max-sm:px-4">
+      {showModulesLink ? (
+        <NavLink to="/admin/modules" className="text-sm text-muted no-underline hover:text-white">
+          All modules
+        </NavLink>
+      ) : <span />}
       <div ref={rootRef} className="relative">
         <button
           type="button"
@@ -146,7 +163,7 @@ export function AccountMenu({ user }: { user: SessionUser }) {
 
 function canOpenAdminPath(pathname: string, access: MenuAccess[]): boolean {
   const path = pathname.replace(/\/$/, '') || '/admin';
-  if (path === '/admin') return true;
+  if (path === '/admin' || path === '/admin/modules') return true;
   const match = access
     .filter((menu) => menu.url === path || path.startsWith(`${menu.url}/`))
     .sort((left, right) => right.url.length - left.url.length)[0];

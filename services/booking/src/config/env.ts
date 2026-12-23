@@ -10,6 +10,8 @@ const schema = z.object({
   IDENTITY_SERVICE_URL: z.string().url().default('http://localhost:4001'),
   INVENTORY_SERVICE_URL: z.string().url().default('http://localhost:4005'),
   LOYALTY_SERVICE_URL: z.string().url().default('http://localhost:4108'),
+  STAFF_SERVICE_URL: z.string().url().default('http://localhost:4109'),
+  INTERNAL_SERVICE_TOKEN: z.string().min(16).default('local-internal-service-token'),
   PAYMENT_SERVICE_URL: z.string().url().default('http://localhost:4104'),
   KAFKA_BROKERS: z.string().default('localhost:9092'),
   KAFKA_CLIENT_ID: z.string().default('arcade-booking'),

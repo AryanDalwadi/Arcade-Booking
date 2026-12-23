@@ -4,7 +4,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { BrandMark, cx, errorClass, fieldClass, inputClass, primaryButtonClass } from '../components/ui';
 import { gatewayUrl } from '../api';
 import { clearAuthError, login, register } from '../features/authSlice';
-import { canOpenPath, homeFor } from '../features/roles';
+import { canAccessAdmin, canOpenPath, homeFor } from '../features/roles';
 import { useAppDispatch, useAppSelector } from '../store';
 
 type LocationState = { from?: { pathname?: string } };
@@ -29,9 +29,11 @@ export function AuthPage() {
       const state = location.state as LocationState | null;
       const requestedPath = state?.from?.pathname;
       navigate(
-        requestedPath && canOpenPath(session.user, requestedPath)
-          ? requestedPath
-          : homeFor(session.user),
+        canAccessAdmin(session.user)
+          ? homeFor(session.user)
+          : requestedPath && canOpenPath(session.user, requestedPath)
+            ? requestedPath
+            : homeFor(session.user),
         { replace: true },
       );
     } catch {
