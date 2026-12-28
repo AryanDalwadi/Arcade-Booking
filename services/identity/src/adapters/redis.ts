@@ -11,6 +11,9 @@ export class RedisAdapter {
   async set(key: string, value: string, ttlSeconds = 300): Promise<void> {
     await this.client.set(key, value, { EX: ttlSeconds });
   }
+  async del(key: string): Promise<void> { await this.client.del(key); }
+  async incr(key: string): Promise<number> { return this.client.incr(key); }
+  async expire(key: string, ttlSeconds: number): Promise<void> { await this.client.expire(key, ttlSeconds); }
   isReady(): boolean { return this.client.isReady; }
   async close(): Promise<void> { if (this.client.isOpen) await this.client.quit(); }
 }

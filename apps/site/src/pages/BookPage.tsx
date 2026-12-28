@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import type { CatalogMachine, MachineQuote } from '@arcade/contracts';
 import { api } from '../api';
 import { useAuth } from '../auth';
+import { OtpAuthForm } from '../components/OtpAuthForm';
 import { formatMoney } from '../money';
 import { payForBooking } from '../pay';
 import { PartyReservation } from './PartyReservation';
@@ -12,7 +13,7 @@ import type { TaxSnapshot } from '@arcade/contracts';
 type Mode = 'machine' | 'party';
 
 export function BookPage() {
-  const { user, token, login, register } = useAuth();
+  const { user, token } = useAuth();
   const [params] = useSearchParams();
   const [mode, setMode] = useState<Mode>(params.get('mode') === 'party' || params.get('package') ? 'party' : 'machine');
   const [machines, setMachines] = useState<CatalogMachine[]>([]);
@@ -26,7 +27,6 @@ export function BookPage() {
   const [error, setError] = useState('');
   const [done, setDone] = useState('');
   const [pending, setPending] = useState(false);
-  const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
 
   useEffect(() => {
     api<CatalogMachine[]>('/api/catalog/machines').then(setMachines).catch((reason: Error) => setError(reason.message));
@@ -79,28 +79,14 @@ export function BookPage() {
     };
   }, [mode, machineId, duration, start, couponCode, token]);
 
-  async function ensureSession(form: FormData) {
-    if (user && token) return token;
-    const email = String(form.get('email') ?? '');
-    const password = String(form.get('password') ?? '');
-    if (authMode === 'register') {
-      await register({ email, password, displayName: String(form.get('displayName') ?? '') });
-    } else {
-      await login({ email, password });
-    }
-    const saved = localStorage.getItem('arcade.site.token');
-    if (!saved) throw new Error('Sign in did not stick');
-    return saved;
-  }
-
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
     setPending(true);
     setError('');
     setDone('');
     try {
-      const session = await ensureSession(form);
+      const session = token;
+      if (!session) throw new Error('Sign in with mobile OTP to hold this booking.');
       const startAt = new Date(start).toISOString();
       const created = await api<{ id: string }>('/api/booking/bookings', {
         method: 'POST',
@@ -162,13 +148,8 @@ export function BookPage() {
         )}
         {!user && (
           <div className="space-y-3 border-t border-line pt-4">
-            <p className="text-sm text-muted">Sign in or register to hold this booking.</p>
-            {authMode === 'register' && <input name="displayName" required placeholder="Name" className={fieldClass} />}
-            <input name="email" type="email" required placeholder="Email" className={fieldClass} />
-            <input name="password" type="password" required minLength={authMode === 'register' ? 8 : 1} placeholder="Password" className={fieldClass} />
-            <button type="button" className="text-sm text-muted" onClick={() => setAuthMode(authMode === 'login' ? 'register' : 'login')}>
-              {authMode === 'login' ? 'Create an account' : 'I already have an account'}
-            </button>
+            <p className="text-sm text-muted">Sign in with mobile OTP to hold this booking.</p>
+            <OtpAuthForm title="Sign in" submitLabel="Verify OTP" />
           </div>
         )}
         {error && <p className="text-sm text-danger">{error}</p>}

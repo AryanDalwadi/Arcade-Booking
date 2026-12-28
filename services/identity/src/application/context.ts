@@ -2,10 +2,18 @@ import bcrypt from 'bcryptjs';
 import jwt, { SignOptions } from 'jsonwebtoken';
 import { Router } from 'express';
 import {
+  createGuestCustomerSchema,
   createUserAdminSchema,
   createUserGroupSchema,
+  customerLookupQuerySchema,
+  customerSearchQuerySchema,
+  customerProfileUpdateSchema,
   groupMembershipSchema,
   loginSchema,
+  setStaffCodeSchema,
+  staffLoginSchema,
+  otpSendSchema,
+  otpVerifySchema,
   registerUserSchema,
   setUserGroupSchema,
   updateUserGroupSchema,
@@ -14,23 +22,32 @@ import {
   userIdParamSchema,
   userRoleSchema,
 } from '@arcade/contracts';
-import { requireAnyRole } from '@arcade/service-auth';
+import { requireAnyRole, requireAuth, readAuthContext } from '@arcade/service-auth';
 import { Postgres } from '../adapters/postgres';
+import { RedisAdapter } from '../adapters/redis';
 import { Env } from '../config/env';
 import { menuRoutes } from './menus';
 import { moduleRoutes } from './modules';
 
 type UserRow = {
   id: string;
-  email: string;
+  email: string | null;
+  phone: string | null;
+  staff_code: string | null;
+  account_status: 'GUEST' | 'REGISTERED';
+  mobile_verified: boolean;
   display_name: string;
-  password_hash: string;
+  password_hash: string | null;
   roles: string[];
   active: boolean;
   group_id: string | null;
   group_name: string | null;
   created_at: Date;
 };
+type OtpStore = Pick<RedisAdapter, 'get' | 'set' | 'del' | 'incr' | 'expire'>;
+const OTP_TTL_SECONDS = 300;
+const OTP_RATE_LIMIT = 5;
+const OTP_RATE_WINDOW_SECONDS = 900;
 type GroupRow = {
   id: string;
   name: string;
@@ -47,7 +64,7 @@ function isReservedGroupName(name: string): boolean {
 
 async function loadUserById(db: Postgres, id: string): Promise<UserRow | null> {
   const result = await db.query<UserRow>(
-    `SELECT u.id,u.email,u.display_name,u.password_hash,u.active,u.created_at,
+    `SELECT u.id,u.email,u.phone,u.staff_code,u.account_status,u.mobile_verified,u.display_name,u.password_hash,u.active,u.created_at,
      ${roleSql} roles,
      (SELECT m.group_id FROM user_group_members m WHERE m.user_id=u.id LIMIT 1) group_id,
      (SELECT g.name FROM user_group_members m JOIN user_groups g ON g.id=m.group_id WHERE m.user_id=u.id LIMIT 1) group_name
@@ -79,7 +96,7 @@ export async function bootstrapAdmin(db: Postgres, email?: string): Promise<bool
   return result.rows[0]?.found ?? false;
 }
 
-export function identityRoutes(db: Postgres, env: Env): Router {
+export function identityRoutes(db: Postgres, env: Env, redis: OtpStore): Router {
   const router = Router();
   router.use(menuRoutes(db));
   router.use(moduleRoutes(db));
@@ -145,10 +162,26 @@ export function identityRoutes(db: Postgres, env: Env): Router {
       },
     });
   });
+  router.get('/internal/admin-users', async (req, res) => {
+    if (!internalAllowed(req, env)) return internalDenied(res);
+    const result = await db.query<UserRow>(
+      `SELECT u.id,u.email,u.phone,u.staff_code,u.account_status,u.mobile_verified,u.display_name,u.password_hash,u.active,u.created_at,
+       ${roleSql} roles,
+       (SELECT m.group_id FROM user_group_members m WHERE m.user_id=u.id LIMIT 1) group_id,
+       (SELECT g.name FROM user_group_members m JOIN user_groups g ON g.id=m.group_id WHERE m.user_id=u.id LIMIT 1) group_name
+       FROM users u
+       LEFT JOIN user_group_members m ON m.user_id=u.id
+       LEFT JOIN user_groups ug ON ug.id=m.group_id
+       GROUP BY u.id
+       HAVING ${roleSql} && ARRAY['ADMIN']::text[]
+       ORDER BY u.created_at`,
+    );
+    return res.json({ success: true, data: result.rows.map(publicUser) });
+  });
   router.get('/internal/staff-users', async (req, res) => {
     if (!internalAllowed(req, env)) return internalDenied(res);
     const result = await db.query<UserRow>(
-      `SELECT u.id,u.email,u.display_name,u.password_hash,u.active,u.created_at,
+      `SELECT u.id,u.email,u.phone,u.staff_code,u.account_status,u.mobile_verified,u.display_name,u.password_hash,u.active,u.created_at,
        ${roleSql} roles,
        (SELECT m.group_id FROM user_group_members m WHERE m.user_id=u.id LIMIT 1) group_id,
        (SELECT g.name FROM user_group_members m JOIN user_groups g ON g.id=m.group_id WHERE m.user_id=u.id LIMIT 1) group_name
@@ -192,7 +225,7 @@ export function identityRoutes(db: Postgres, env: Env): Router {
       const inserted = await client.query<UserRow>(
         `INSERT INTO users(email,display_name,password_hash,active) VALUES($1,$2,$3,$4)
          ON CONFLICT(email) DO NOTHING
-         RETURNING id,email,display_name,password_hash,active,created_at,
+         RETURNING id,email,phone,staff_code,account_status,mobile_verified,display_name,password_hash,active,created_at,
            ARRAY['STAFF']::text[] roles, NULL::uuid group_id, NULL::text group_name`,
         [input.email.toLowerCase(), input.displayName, passwordHash, input.active ?? true],
       );
@@ -211,7 +244,7 @@ export function identityRoutes(db: Postgres, env: Env): Router {
     });
     if (!created) {
       const existing = await db.query<UserRow>(
-        `SELECT u.id,u.email,u.display_name,u.password_hash,u.active,u.created_at,
+        `SELECT u.id,u.email,u.phone,u.staff_code,u.account_status,u.mobile_verified,u.display_name,u.password_hash,u.active,u.created_at,
          ${roleSql} roles,
          (SELECT m.group_id FROM user_group_members m WHERE m.user_id=u.id LIMIT 1) group_id,
          (SELECT g.name FROM user_group_members m JOIN user_groups g ON g.id=m.group_id WHERE m.user_id=u.id LIMIT 1) group_name
@@ -232,6 +265,27 @@ export function identityRoutes(db: Postgres, env: Env): Router {
     }
     const user = await loadUserById(db, created.id);
     return res.status(201).json({ success: true, data: publicUser(user ?? created) });
+  });
+  router.patch('/internal/users/:id/staff-code', async (req, res) => {
+    if (!internalAllowed(req, env)) return internalDenied(res);
+    const { id } = userIdParamSchema.parse(req.params);
+    const input = setStaffCodeSchema.parse(req.body);
+    const existing = await loadUserById(db, id);
+    if (!existing) {
+      return res.status(404).json({ success: false, message: 'User was not found', code: 'USER_NOT_FOUND' });
+    }
+    const staffCode = input.staffCode.trim().toUpperCase();
+    try {
+      await db.query('UPDATE users SET staff_code=$2 WHERE id=$1', [id, staffCode]);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : '';
+      if (message.includes('users_staff_code_key')) {
+        return res.status(409).json({ success: false, message: 'Staff ID is already in use', code: 'STAFF_CODE_TAKEN' });
+      }
+      throw error;
+    }
+    const user = await loadUserById(db, id);
+    return res.json({ success: true, data: publicUser(user!) });
   });
   router.patch('/internal/users/:id', async (req, res) => {
     if (!internalAllowed(req, env)) return internalDenied(res);
@@ -258,13 +312,13 @@ export function identityRoutes(db: Postgres, env: Env): Router {
       `WITH new_user AS (
          INSERT INTO users(email,display_name,password_hash) VALUES($1,$2,$3)
          ON CONFLICT(email) DO NOTHING
-         RETURNING id,email,display_name,password_hash,active,created_at
+         RETURNING id,email,phone,staff_code,account_status,mobile_verified,display_name,password_hash,active,created_at
        ), membership AS (
          INSERT INTO user_group_members(group_id,user_id)
          SELECT ug.id,nu.id FROM user_groups ug CROSS JOIN new_user nu
          WHERE ug.name='CUSTOMER'
        )
-       SELECT nu.id,nu.email,nu.display_name,nu.password_hash,nu.active,nu.created_at,
+       SELECT nu.id,nu.email,nu.phone,nu.display_name,nu.password_hash,nu.active,nu.created_at,
          ARRAY['CUSTOMER']::text[] roles,
          (SELECT ug.id FROM user_groups ug WHERE ug.name='CUSTOMER') group_id,
          'CUSTOMER'::text group_name
@@ -284,7 +338,7 @@ export function identityRoutes(db: Postgres, env: Env): Router {
   router.post('/auth/login', async (req, res) => {
     const input = loginSchema.parse(req.body);
     const result = await db.query<UserRow>(
-      `SELECT u.id,u.email,u.display_name,u.password_hash,u.active,u.created_at,
+      `SELECT u.id,u.email,u.phone,u.staff_code,u.account_status,u.mobile_verified,u.display_name,u.password_hash,u.active,u.created_at,
        ${roleSql} roles,
        (SELECT m.group_id FROM user_group_members m WHERE m.user_id=u.id LIMIT 1) group_id,
        (SELECT g.name FROM user_group_members m JOIN user_groups g ON g.id=m.group_id WHERE m.user_id=u.id LIMIT 1) group_name
@@ -293,23 +347,180 @@ export function identityRoutes(db: Postgres, env: Env): Router {
       [input.email.toLowerCase()],
     );
     const user = result.rows[0];
-    if (!user || !(await bcrypt.compare(input.password, user.password_hash))) {
+    if (!user || !user.password_hash || !(await bcrypt.compare(input.password, user.password_hash))) {
       return res.status(401).json({ success: false, message: 'Invalid credentials', code: 'INVALID_CREDENTIALS' });
     }
     if (!user.active) {
       return res.status(403).json({ success: false, message: 'Account is inactive', code: 'ACCOUNT_INACTIVE' });
     }
-    const options: SignOptions = {
-      expiresIn: env.JWT_EXPIRES_IN as SignOptions['expiresIn'],
-      issuer: env.JWT_ISSUER,
-      audience: env.JWT_AUDIENCE,
-    };
-    const token = jwt.sign({ sub: user.id, roles: user.roles, email: user.email }, env.JWT_SECRET, options);
-    return res.json({ success: true, data: { token, user: publicUser(user) } });
+    return res.json({ success: true, data: issueSession(user, env) });
+  });
+  router.post('/auth/staff-login', async (req, res) => {
+    const input = staffLoginSchema.parse(req.body);
+    const user = await loadUserByStaffCode(db, input.staffId);
+    if (!user || !user.password_hash || !(await bcrypt.compare(input.password, user.password_hash))) {
+      return res.status(401).json({ success: false, message: 'Invalid credentials', code: 'INVALID_CREDENTIALS' });
+    }
+    if (!user.active) {
+      return res.status(403).json({ success: false, message: 'Account is inactive', code: 'ACCOUNT_INACTIVE' });
+    }
+    if (!user.roles.includes('STAFF') && !user.roles.includes('ADMIN')) {
+      return res.status(403).json({ success: false, message: 'Staff ID is required', code: 'STAFF_LOGIN_REQUIRED' });
+    }
+    return res.json({ success: true, data: issueSession(user, env) });
+  });
+  router.post('/auth/otp/send', async (req, res) => {
+    const input = otpSendSchema.parse(req.body);
+    const phone = input.phone;
+    const rateKey = `otp:rate:${phone}`;
+    const attempts = await redis.incr(rateKey);
+    if (attempts === 1) await redis.expire(rateKey, OTP_RATE_WINDOW_SECONDS);
+    if (attempts > OTP_RATE_LIMIT) {
+      return res.status(429).json({ success: false, message: 'Too many OTP requests. Try again later.', code: 'OTP_RATE_LIMITED' });
+    }
+    const existing = await loadUserByPhone(db, phone);
+    if (!existing && !input.displayName) {
+      return res.status(400).json({ success: false, message: 'Enter your name to create an account', code: 'NAME_REQUIRED' });
+    }
+    const otp = String(Math.floor(100000 + Math.random() * 900000));
+    await redis.set(`otp:code:${phone}`, JSON.stringify({ otp, displayName: input.displayName ?? existing?.display_name ?? null }), OTP_TTL_SECONDS);
+    console.log(`OTP for ${phone}: ${otp}`);
+    return res.json({
+      success: true,
+      data: {
+        sent: true,
+        expiresIn: OTP_TTL_SECONDS,
+        isNewUser: !existing,
+        ...(env.DEV_SHOW_OTP === 'true' ? { otp } : {}),
+      },
+    });
+  });
+  router.post('/auth/otp/verify', async (req, res) => {
+    const input = otpVerifySchema.parse(req.body);
+    const stored = await readOtp(redis, input.phone);
+    if (!stored || stored.otp !== input.otp) {
+      return res.status(401).json({ success: false, message: 'Invalid or expired OTP', code: 'OTP_INVALID' });
+    }
+    let user = await loadUserByPhone(db, input.phone);
+    if (!user) {
+      const displayName = input.displayName ?? stored.displayName;
+      if (!displayName) {
+        return res.status(400).json({ success: false, message: 'Enter your name to create an account', code: 'NAME_REQUIRED' });
+      }
+      user = await createPhoneCustomer(db, input.phone, displayName);
+    } else {
+      const displayName = input.displayName ?? stored.displayName ?? user.display_name;
+      await db.query(
+        `UPDATE users SET account_status='REGISTERED', mobile_verified=true, display_name=$2 WHERE id=$1`,
+        [user.id, displayName],
+      );
+      user = await loadUserByPhone(db, input.phone) ?? user;
+    }
+    if (!user.active) {
+      return res.status(403).json({ success: false, message: 'Account is inactive', code: 'ACCOUNT_INACTIVE' });
+    }
+    await redis.del(`otp:code:${input.phone}`);
+    return res.json({ success: true, data: issueSession(user, env) });
+  });
+  router.get('/auth/me', requireAuth, async (req, res) => {
+    const auth = readAuthContext(req);
+    const user = auth ? await loadUserById(db, auth.subject) : null;
+    if (!user) {
+      return res.status(404).json({ success: false, message: 'User was not found', code: 'USER_NOT_FOUND' });
+    }
+    return res.json({ success: true, data: publicUser(user) });
+  });
+  router.patch('/auth/me', requireAuth, async (req, res) => {
+    const auth = readAuthContext(req);
+    const existing = auth ? await loadUserById(db, auth.subject) : null;
+    if (!existing) {
+      return res.status(404).json({ success: false, message: 'User was not found', code: 'USER_NOT_FOUND' });
+    }
+    const input = customerProfileUpdateSchema.parse(req.body);
+    const nextName = input.displayName ?? existing.display_name;
+    const nextEmail = input.email === undefined ? existing.email : (input.email.trim() ? input.email.trim().toLowerCase() : null);
+    let nextPhone = existing.phone;
+    if (input.phone && input.phone !== existing.phone) {
+      if (!input.otp) {
+        return res.status(400).json({ success: false, message: 'Verify the new mobile number with OTP', code: 'OTP_REQUIRED' });
+      }
+      const stored = await readOtp(redis, input.phone);
+      if (!stored || stored.otp !== input.otp) {
+        return res.status(401).json({ success: false, message: 'Invalid or expired OTP', code: 'OTP_INVALID' });
+      }
+      const taken = await loadUserByPhone(db, input.phone);
+      if (taken && taken.id !== existing.id) {
+        return res.status(409).json({ success: false, message: 'Mobile number is already registered', code: 'PHONE_ALREADY_REGISTERED' });
+      }
+      nextPhone = input.phone;
+      await redis.del(`otp:code:${input.phone}`);
+    }
+    if (existing.roles.includes('CUSTOMER') && !existing.roles.includes('ADMIN') && !existing.roles.includes('STAFF') && !nextPhone) {
+      return res.status(400).json({ success: false, message: 'Mobile number is required', code: 'PHONE_REQUIRED' });
+    }
+    try {
+      await db.query(
+        'UPDATE users SET display_name=$2, email=$3, phone=$4 WHERE id=$1',
+        [existing.id, nextName, nextEmail, nextPhone],
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : '';
+      if (message.includes('users_email_key') || message.includes('users_email')) {
+        return res.status(409).json({ success: false, message: 'Email is already registered', code: 'EMAIL_ALREADY_REGISTERED' });
+      }
+      if (message.includes('users_phone_key')) {
+        return res.status(409).json({ success: false, message: 'Mobile number is already registered', code: 'PHONE_ALREADY_REGISTERED' });
+      }
+      throw error;
+    }
+    const user = await loadUserById(db, existing.id);
+    return res.json({ success: true, data: publicUser(user!) });
+  });
+  router.get('/customers/search', requireAnyRole('ADMIN', 'STAFF'), async (req, res) => {
+    const input = customerSearchQuerySchema.parse(req.query);
+    const result = await db.query<UserRow>(
+      `SELECT u.id,u.email,u.phone,u.staff_code,u.account_status,u.mobile_verified,u.display_name,u.password_hash,u.active,u.created_at,
+       ${roleSql} roles,
+       (SELECT m.group_id FROM user_group_members m WHERE m.user_id=u.id LIMIT 1) group_id,
+       (SELECT g.name FROM user_group_members m JOIN user_groups g ON g.id=m.group_id WHERE m.user_id=u.id LIMIT 1) group_name
+       FROM users u
+       LEFT JOIN user_group_members m ON m.user_id=u.id
+       LEFT JOIN user_groups ug ON ug.id=m.group_id
+       WHERE u.phone LIKE $1
+       GROUP BY u.id
+       ORDER BY u.phone
+       LIMIT 8`,
+      [`${input.q}%`],
+    );
+    const customers = result.rows.filter((user) => user.roles.includes('CUSTOMER') && !user.roles.includes('STAFF') && !user.roles.includes('ADMIN'));
+    return res.json({ success: true, data: customers.map(publicUser) });
+  });
+  router.get('/customers/lookup', requireAnyRole('ADMIN', 'STAFF'), async (req, res) => {
+    const input = customerLookupQuerySchema.parse(req.query);
+    const user = await loadUserByPhone(db, input.phone);
+    if (!user) {
+      return res.status(404).json({ success: false, message: 'No customer uses this mobile number', code: 'CUSTOMER_NOT_FOUND' });
+    }
+    if (!user.roles.includes('CUSTOMER') || user.roles.includes('STAFF') || user.roles.includes('ADMIN')) {
+      return res.status(409).json({ success: false, message: 'This mobile number belongs to a staff account', code: 'STAFF_PHONE' });
+    }
+    return res.json({ success: true, data: publicUser(user) });
+  });
+  router.post('/customers/guest', requireAnyRole('ADMIN', 'STAFF'), async (req, res) => {
+    const input = createGuestCustomerSchema.parse(req.body);
+    const existing = await loadUserByPhone(db, input.phone);
+    if (existing) {
+      if (!existing.roles.includes('CUSTOMER') || existing.roles.includes('STAFF') || existing.roles.includes('ADMIN')) {
+        return res.status(409).json({ success: false, message: 'This mobile number belongs to a staff account', code: 'STAFF_PHONE' });
+      }
+      return res.json({ success: true, data: publicUser(existing) });
+    }
+    const created = await createGuestCustomer(db, input.phone, input.displayName);
+    return res.status(201).json({ success: true, data: publicUser(created) });
   });
   router.get('/users', requireAnyRole('ADMIN', 'STAFF'), async (_req, res) => {
     const result = await db.query<UserRow>(
-      `SELECT u.id,u.email,u.display_name,u.password_hash,u.active,u.created_at,
+      `SELECT u.id,u.email,u.phone,u.staff_code,u.account_status,u.mobile_verified,u.display_name,u.password_hash,u.active,u.created_at,
        ${roleSql} roles,
        (SELECT m.group_id FROM user_group_members m WHERE m.user_id=u.id LIMIT 1) group_id,
        (SELECT g.name FROM user_group_members m JOIN user_groups g ON g.id=m.group_id WHERE m.user_id=u.id LIMIT 1) group_name
@@ -336,7 +547,7 @@ export function identityRoutes(db: Postgres, env: Env): Router {
     const result = await db.query<UserRow>(
       `INSERT INTO users(email,display_name,password_hash,active) VALUES($1,$2,$3,$4)
        ON CONFLICT(email) DO NOTHING
-       RETURNING id,email,display_name,password_hash,active,created_at,
+       RETURNING id,email,phone,staff_code,account_status,mobile_verified,display_name,password_hash,active,created_at,
          ARRAY['CUSTOMER']::text[] roles,
          NULL::uuid group_id,
          NULL::text group_name`,
@@ -629,6 +840,10 @@ function publicUser(row: UserRow) {
   return {
     id: row.id,
     email: row.email,
+    phone: row.phone,
+    staffCode: row.staff_code ?? null,
+    accountStatus: row.account_status ?? 'REGISTERED',
+    mobileVerified: Boolean(row.mobile_verified),
     displayName: row.display_name,
     roles: row.roles,
     active: row.active,
@@ -636,6 +851,116 @@ function publicUser(row: UserRow) {
     groupName: row.group_name,
     createdAt: row.created_at.toISOString(),
   };
+}
+
+function issueSession(user: UserRow, env: Env) {
+  const options: SignOptions = {
+    expiresIn: env.JWT_EXPIRES_IN as SignOptions['expiresIn'],
+    issuer: env.JWT_ISSUER,
+    audience: env.JWT_AUDIENCE,
+  };
+  const token = jwt.sign(
+    { sub: user.id, roles: user.roles, ...(user.email ? { email: user.email } : {}) },
+    env.JWT_SECRET,
+    options,
+  );
+  return { token, user: publicUser(user) };
+}
+
+async function loadUserByStaffCode(db: Postgres, staffId: string): Promise<UserRow | null> {
+  const result = await db.query<UserRow>(
+    `SELECT u.id,u.email,u.phone,u.staff_code,u.account_status,u.mobile_verified,u.display_name,u.password_hash,u.active,u.created_at,
+     ${roleSql} roles,
+     (SELECT m.group_id FROM user_group_members m WHERE m.user_id=u.id LIMIT 1) group_id,
+     (SELECT g.name FROM user_group_members m JOIN user_groups g ON g.id=m.group_id WHERE m.user_id=u.id LIMIT 1) group_name
+     FROM users u
+     LEFT JOIN user_group_members m ON m.user_id=u.id
+     LEFT JOIN user_groups ug ON ug.id=m.group_id
+     WHERE upper(u.staff_code)=upper($1)
+     GROUP BY u.id`,
+    [staffId.trim()],
+  );
+  return result.rows[0] ?? null;
+}
+
+async function loadUserByPhone(db: Postgres, phone: string): Promise<UserRow | null> {
+  const result = await db.query<UserRow>(
+    `SELECT u.id,u.email,u.phone,u.staff_code,u.account_status,u.mobile_verified,u.display_name,u.password_hash,u.active,u.created_at,
+     ${roleSql} roles,
+     (SELECT m.group_id FROM user_group_members m WHERE m.user_id=u.id LIMIT 1) group_id,
+     (SELECT g.name FROM user_group_members m JOIN user_groups g ON g.id=m.group_id WHERE m.user_id=u.id LIMIT 1) group_name
+     FROM users u
+     LEFT JOIN user_group_members m ON m.user_id=u.id
+     LEFT JOIN user_groups ug ON ug.id=m.group_id
+     WHERE u.phone=$1
+     GROUP BY u.id`,
+    [phone],
+  );
+  return result.rows[0] ?? null;
+}
+
+async function createPhoneCustomer(db: Postgres, phone: string, displayName: string): Promise<UserRow> {
+  const result = await db.query<UserRow>(
+    `WITH new_user AS (
+       INSERT INTO users(phone,display_name,account_status,mobile_verified) VALUES($1,$2,'REGISTERED',true)
+       ON CONFLICT (phone) WHERE phone IS NOT NULL DO NOTHING
+       RETURNING id,email,phone,staff_code,account_status,mobile_verified,display_name,password_hash,active,created_at
+     ), membership AS (
+       INSERT INTO user_group_members(group_id,user_id)
+       SELECT ug.id,nu.id FROM user_groups ug CROSS JOIN new_user nu
+       WHERE ug.name='CUSTOMER'
+     )
+     SELECT nu.id,nu.email,nu.phone,nu.staff_code,nu.account_status,nu.mobile_verified,nu.display_name,nu.password_hash,nu.active,nu.created_at,
+       ARRAY['CUSTOMER']::text[] roles,
+       (SELECT ug.id FROM user_groups ug WHERE ug.name='CUSTOMER') group_id,
+       'CUSTOMER'::text group_name
+     FROM new_user nu`,
+    [phone, displayName],
+  );
+  const user = result.rows[0];
+  if (!user) {
+    const existing = await loadUserByPhone(db, phone);
+    if (existing) return existing;
+    throw new Error('Could not create customer');
+  }
+  return user;
+}
+
+async function createGuestCustomer(db: Postgres, phone: string, displayName: string): Promise<UserRow> {
+  const result = await db.query<UserRow>(
+    `WITH new_user AS (
+       INSERT INTO users(phone,display_name,account_status,mobile_verified) VALUES($1,$2,'GUEST',false)
+       ON CONFLICT (phone) WHERE phone IS NOT NULL DO NOTHING
+       RETURNING id,email,phone,staff_code,account_status,mobile_verified,display_name,password_hash,active,created_at
+     ), membership AS (
+       INSERT INTO user_group_members(group_id,user_id)
+       SELECT ug.id,nu.id FROM user_groups ug CROSS JOIN new_user nu
+       WHERE ug.name='CUSTOMER'
+     )
+     SELECT nu.id,nu.email,nu.phone,nu.staff_code,nu.account_status,nu.mobile_verified,nu.display_name,nu.password_hash,nu.active,nu.created_at,
+       ARRAY['CUSTOMER']::text[] roles,
+       (SELECT ug.id FROM user_groups ug WHERE ug.name='CUSTOMER') group_id,
+       'CUSTOMER'::text group_name
+     FROM new_user nu`,
+    [phone, displayName],
+  );
+  const user = result.rows[0];
+  if (!user) {
+    const existing = await loadUserByPhone(db, phone);
+    if (existing) return existing;
+    throw new Error('Could not create guest customer');
+  }
+  return user;
+}
+
+async function readOtp(redis: OtpStore, phone: string): Promise<{ otp: string; displayName: string | null } | null> {
+  const raw = await redis.get(`otp:code:${phone}`);
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as { otp: string; displayName: string | null };
+  } catch {
+    return null;
+  }
 }
 
 function publicGroup(row: GroupRow) {

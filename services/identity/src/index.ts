@@ -10,12 +10,13 @@ import { bootstrapAdmin, identityRoutes } from './application/context';
 const db = new Postgres(env.DATABASE_URL);
 const kafka = new KafkaAdapter(env.KAFKA_CLIENT_ID, env.KAFKA_BROKERS.split(',').map((x) => x.trim()));
 const redis = new RedisAdapter(env.REDIS_URL);
-let dependencyReady = true;
+let dependencyReady = false;
 let acceptingTraffic = true;
 
 async function connectDependencies() {
   try {
-    dependencyReady = true;
+    await redis.connect();
+    dependencyReady = redis.isReady();
   } catch (error) {
     dependencyReady = false;
     log('error', 'dependency.startup.failed', {
@@ -29,7 +30,7 @@ const app = createHttpApp({
   dbReady: () => db.ready(),
   dependencyReady: () => dependencyReady,
   acceptingTraffic: () => acceptingTraffic,
-  routes: identityRoutes(db, env),
+  routes: identityRoutes(db, env, redis),
 });
 const server = createServer(app);
 async function start() {
@@ -39,12 +40,12 @@ async function start() {
       log('warn', 'bootstrap.admin.missing', { service: 'identity' });
     }
   }
+  await connectDependencies();
   server.listen(env.PORT, () => log('info', 'service.listen', {
     service: 'identity',
     port: env.PORT,
     config: publicConfig(env),
   }));
-  void connectDependencies();
 }
 void start().catch((error) => {
   log('error', 'service.start.failed', {

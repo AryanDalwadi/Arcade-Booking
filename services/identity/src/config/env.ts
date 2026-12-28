@@ -21,6 +21,7 @@ const schema = z.object({
     z.email().optional(),
   ),
   INTERNAL_SERVICE_TOKEN: z.string().min(16).default('local-internal-service-token'),
+  DEV_SHOW_OTP: z.enum(['true', 'false']).default('false'),
 }).superRefine((value, context) => {
   if (value.NODE_ENV === 'production' && value.JWT_SECRET === developmentJwtSecret) {
     context.addIssue({

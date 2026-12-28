@@ -20,7 +20,7 @@ import {
 } from '@arcade/contracts';
 import { readAuthContext, requireAnyRole, requireAuth } from '@arcade/service-auth';
 import { getVenue, getVenueHours, listVenues } from '../adapters/catalog';
-import { createStaffLogin, getIdentityUser, getStaffAccess, listStaffUsers, updateIdentityUser } from '../adapters/identity';
+import { createStaffLogin, getIdentityUser, getStaffAccess, listAdminUsers, listStaffUsers, setStaffCode, updateIdentityUser } from '../adapters/identity';
 import { storeStaffPhoto } from '../adapters/photo';
 import { Postgres } from '../adapters/postgres';
 import { env } from '../config/env';
@@ -223,11 +223,11 @@ export function staffRoutes(db: Postgres): Router {
       });
       userId = created.id;
       displayName = created.displayName;
-      email = created.email;
+      email = created.email ?? '';
     } else {
       const user = await getIdentityUser(userId);
       displayName = user.displayName;
-      email = user.email;
+      email = user.email ?? '';
     }
     const existing = await profileByUser(db, userId);
     if (existing) throw new StaffError(409, 'STAFF_PROFILE_EXISTS', 'This login already has a staff profile');
@@ -251,6 +251,7 @@ export function staffRoutes(db: Postgres): Router {
     if (input.primaryVenueId) {
       await replaceAssignments(db, profile.id, input.primaryVenueId, input.secondaryVenueIds ?? [], actor.userId);
     }
+    await setStaffCode(profile.user_id, profile.employee_code);
     await audit(db, actor.userId, 'PROFILE_CREATE', 'profile', profile.id, input.primaryVenueId ?? null, { employeeCode: profile.employee_code });
     res.status(201).json({ success: true, data: await publicProfile(db, profile, true) });
   });
@@ -1264,16 +1265,42 @@ export async function backfillStaffProfiles(db: Postgres): Promise<number> {
   let created = 0;
   for (const user of users) {
     const existing = await profileByUser(db, user.id);
-    if (existing) continue;
-    await db.transaction(async (client) => {
+    if (existing) {
+      await setStaffCode(user.id, existing.employee_code);
+      continue;
+    }
+    const code = await db.transaction(async (client) => {
       const seq = await client.query<{ n: string }>("SELECT nextval('staff_employee_id_seq')::text n");
+      const nextCode = employeeCode(Number(seq.rows[0]?.n ?? 1));
       await client.query(
         `INSERT INTO staff_profiles(user_id, employee_code, display_name, email, photo_url, designation, department, joining_date, status)
          VALUES ($1,$2,$3,$4,$5,'Front Desk','Operations', CURRENT_DATE, $6)
          ON CONFLICT (user_id) DO NOTHING`,
-        [user.id, employeeCode(Number(seq.rows[0]?.n ?? 1)), user.displayName, user.email, null, user.active ? 'ACTIVE' : 'INACTIVE'],
+        [user.id, nextCode, user.displayName, user.email ?? '', null, user.active ? 'ACTIVE' : 'INACTIVE'],
       );
+      return nextCode;
     });
+    await setStaffCode(user.id, code);
+    created += 1;
+  }
+  const admins = await listAdminUsers();
+  for (const user of admins) {
+    const existing = await profileByUser(db, user.id);
+    if (existing) {
+      await setStaffCode(user.id, existing.employee_code);
+      continue;
+    }
+    const taken = await db.query<{ found: boolean }>(
+      "SELECT true found FROM staff_profiles WHERE upper(employee_code)='ADMIN' LIMIT 1",
+    );
+    if (taken.rows[0]) continue;
+    await db.query(
+      `INSERT INTO staff_profiles(user_id, employee_code, display_name, email, photo_url, designation, department, joining_date, status)
+       VALUES ($1,'ADMIN',$2,$3,NULL,'Admin','Operations', CURRENT_DATE, $4)
+       ON CONFLICT (user_id) DO NOTHING`,
+      [user.id, user.displayName, user.email ?? '', user.active ? 'ACTIVE' : 'INACTIVE'],
+    );
+    await setStaffCode(user.id, 'ADMIN');
     created += 1;
   }
   return created;

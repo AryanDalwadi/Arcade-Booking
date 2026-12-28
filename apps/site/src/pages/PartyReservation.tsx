@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import type { BookingRules, Inclusion, PackageTemplate, PartyAddonLine, PartyAvailability, PartyQuote, PartyType, TaxSnapshot, Venue, VenueAddonOffer, VenuePackage } from '@arcade/contracts';
 import { api } from '../api';
 import { useAuth } from '../auth';
+import { OtpAuthForm } from '../components/OtpAuthForm';
 import { formatMoney } from '../money';
 import { payForBooking } from '../pay';
 import { TaxBreakdown, taxPercent, taxRateLabel } from '../components/TaxBreakdown';
@@ -42,7 +43,7 @@ type AvailabilityDay = PartyAvailability['days'][number];
 type Pack = PackageTemplate | VenuePackage;
 
 export function PartyReservation({ partyCode = '' }: { partyCode?: string }) {
-  const { token, login, register } = useAuth();
+  const { token } = useAuth();
   const [params] = useSearchParams();
   const [venues, setVenues] = useState<Venue[]>([]);
   const [partyTypes, setPartyTypes] = useState<PartyType[]>([]);
@@ -93,11 +94,7 @@ export function PartyReservation({ partyCode = '' }: { partyCode?: string }) {
   const payingRef = useRef(false);
   const claimedRef = useRef(false);
   payingRef.current = paying;
-  const [password, setPassword] = useState('');
-  const [accountEmail, setAccountEmail] = useState('');
-  const [accountName, setAccountName] = useState('');
   const [askAuth, setAskAuth] = useState(false);
-  const [authMode, setAuthMode] = useState<'login' | 'register' | null>(null);
 
   useEffect(() => {
     Promise.all([
@@ -571,10 +568,8 @@ export function PartyReservation({ partyCode = '' }: { partyCode?: string }) {
     if (!selected || !venue || !day || !time || guests < 1) return;
     if (paying || paid) return;
     const fromPopup = event?.currentTarget instanceof HTMLFormElement;
-    if (!token && !fromPopup) {
-      setAuthMode((mode) => mode ?? 'login');
-      setAccountEmail((current) => current || email);
-      setAccountName((current) => current || `${firstName} ${lastName}`.trim());
+    const sessionToken = token || localStorage.getItem('arcade.site.token');
+    if (!sessionToken && !fromPopup) {
       setAskAuth(true);
       setError('');
       return;
@@ -602,16 +597,8 @@ export function PartyReservation({ partyCode = '' }: { partyCode?: string }) {
 
   async function ensureSession() {
     if (token) return token;
-    if (!authMode || !accountEmail || !password) throw new Error('Enter your email and password.');
-    if (authMode === 'register') {
-      const displayName = accountName.trim();
-      if (!displayName) throw new Error('Enter your user name.');
-      await register({ email: accountEmail, password, displayName });
-    } else {
-      await login({ email: accountEmail, password });
-    }
     const saved = localStorage.getItem('arcade.site.token');
-    if (!saved) throw new Error('Sign in did not stick');
+    if (!saved) throw new Error('Sign in with mobile OTP to pay.');
     return saved;
   }
 
@@ -804,33 +791,17 @@ export function PartyReservation({ partyCode = '' }: { partyCode?: string }) {
           )}
           {askAuth && !token && (
             <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4" role="dialog" aria-modal="true" aria-labelledby="pay-login-title">
-              <form onSubmit={openPayment} className="w-full max-w-md rounded-3xl border border-line bg-panel p-6">
+              <div className="w-full max-w-md rounded-3xl border border-line bg-panel p-6">
                 <div className="flex items-start justify-between gap-4">
-                  <h2 id="pay-login-title" className="font-display text-3xl">{authMode === 'register' ? 'Sign up' : 'Log in'}</h2>
-                  <button type="button" onClick={() => { setAskAuth(false); setPassword(''); setError(''); }} className="text-sm text-muted" aria-label="Close">Close</button>
+                  <h2 id="pay-login-title" className="font-display text-3xl">Sign in</h2>
+                  <button type="button" onClick={() => { setAskAuth(false); setError(''); }} className="text-sm text-muted" aria-label="Close">Close</button>
                 </div>
                 <p className="mt-2 text-sm">Time left to pay: <span className="font-display text-mint">{formatHold(holdSeconds)}</span></p>
-                <div className="mt-5 space-y-3">
-                  {authMode === 'register' && (
-                    <label className="block text-sm">User name
-                      <input value={accountName} onChange={(event) => setAccountName(event.target.value)} autoComplete="name" required className="mt-1 w-full rounded-xl border border-line bg-void px-3 py-3" />
-                    </label>
-                  )}
-                  <label className="block text-sm">Email
-                    <input type="email" value={accountEmail} onChange={(event) => setAccountEmail(event.target.value)} autoComplete="email" required className="mt-1 w-full rounded-xl border border-line bg-void px-3 py-3" />
-                  </label>
-                  <label className="block text-sm">Password
-                    <input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete={authMode === 'register' ? 'new-password' : 'current-password'} minLength={authMode === 'register' ? 8 : 1} required className="mt-1 w-full rounded-xl border border-line bg-void px-3 py-3" />
-                  </label>
+                <div className="mt-5">
+                  <OtpAuthForm title="" submitLabel="Verify and continue" onSuccess={() => { setAskAuth(false); void openPayment(); }} />
                 </div>
                 {error && <p className="mt-3 text-sm text-danger">{error}</p>}
-                <button type="submit" disabled={paying || holdSeconds <= 0} className="mt-5 w-full rounded-full bg-mint py-3 font-semibold text-mint-ink">
-                  {holdSeconds <= 0 ? 'Time ran out' : paying ? 'Opening Razorpay…' : authMode === 'register' ? 'Sign up and pay' : 'Log in and pay'}
-                </button>
-                <button type="button" className="mt-4 text-sm text-muted underline" onClick={() => { setAuthMode(authMode === 'register' ? 'login' : 'register'); setError(''); }}>
-                  {authMode === 'register' ? 'I already have an account' : 'Create an account'}
-                </button>
-              </form>
+              </div>
             </div>
           )}
         </div>

@@ -156,11 +156,12 @@ function AccountMenu({
           <div className="border-b border-line px-3 py-3">
             <p className="text-[10px] font-semibold tracking-[0.16em] text-mint uppercase">Signed in</p>
             <p className="mt-1 font-display text-lg leading-none tracking-wide">{user.displayName}</p>
-            <p className="mt-1 truncate text-sm text-muted">{user.email}</p>
+            <p className="mt-1 truncate text-sm text-muted">{user.phone || user.email || 'Customer'}</p>
           </div>
           <div className="mt-1">
             <Link role="menuitem" to="/account/bookings" className={itemClass}>My bookings</Link>
             <Link role="menuitem" to="/account/rewards" className={itemClass}>Rewards</Link>
+            <Link role="menuitem" to="/account/profile" className={itemClass}>Profile</Link>
             <button type="button" role="menuitem" onClick={onLogout} className={`${itemClass} w-full text-left text-pink`}>
               Sign out
             </button>

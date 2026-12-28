@@ -3,6 +3,7 @@ import { PortalLayout } from './components/ProtectedLayout';
 import { homeFor } from './features/roles';
 import { AuthPage } from './pages/AuthPage';
 import { BookingsPage } from './pages/BookingsPage';
+import { WalkInBookingPage } from './pages/WalkInBookingPage';
 import { ReceiptPage } from './pages/ReceiptPage';
 import { ReviewsPage } from './pages/ReviewsPage';
 import { BookingRulesPage } from './pages/BookingRulesPage';
@@ -78,6 +79,7 @@ export default function App() {
         <Route path="booking-rules" element={<BookingRulesPage />} />
         <Route path="tax-settings" element={<TaxSettingsPage />} />
         <Route path="bookings" element={<BookingsPage portal="admin" />} />
+        <Route path="walk-in" element={<WalkInBookingPage />} />
         <Route path="bookings/:id/receipts/:documentNumber" element={<ReceiptPage />} />
         <Route path="notifications" element={<NotificationsPage />} />
         <Route path="loyalty" element={<LoyaltyPage />} />

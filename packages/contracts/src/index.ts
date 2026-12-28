@@ -132,9 +132,47 @@ export const updateUserSchema = z
 export const userIdParamSchema = z.object({ id: z.uuid() });
 export const userGroupIdParamSchema = z.object({ groupId: z.uuid() });
 export const loginSchema = z.object({ email: z.email(), password: z.string().min(1) });
+export const staffLoginSchema = z.object({
+  staffId: z.string().trim().min(1).max(32),
+  password: z.string().min(1),
+});
+export const setStaffCodeSchema = z.object({
+  staffCode: z.string().trim().min(1).max(32),
+});
+export const phoneSchema = z.string().trim().regex(/^[6-9]\d{9}$/, 'Enter a 10-digit mobile number');
+export const accountStatusSchema = z.enum(['GUEST', 'REGISTERED']);
+export const customerLookupQuerySchema = z.object({ phone: phoneSchema });
+export const customerSearchQuerySchema = z.object({
+  q: z.string().trim().regex(/^\d{3,10}$/, 'Enter at least 3 digits of the mobile number'),
+});
+export const createGuestCustomerSchema = z.object({
+  phone: phoneSchema,
+  displayName: z.string().trim().min(1).max(100),
+});
+export const otpSendSchema = z.object({
+  phone: phoneSchema,
+  displayName: z.string().trim().min(1).max(100).optional(),
+});
+export const otpVerifySchema = z.object({
+  phone: phoneSchema,
+  otp: z.string().trim().regex(/^\d{6}$/),
+  displayName: z.string().trim().min(1).max(100).optional(),
+});
+export const customerProfileUpdateSchema = z
+  .object({
+    displayName: z.string().trim().min(1).max(100).optional(),
+    email: z.union([z.email(), z.literal('')]).optional(),
+    phone: phoneSchema.optional(),
+    otp: z.string().trim().regex(/^\d{6}$/).optional(),
+  })
+  .refine((value) => Object.keys(value).length > 0, { message: 'At least one field is required' });
 export const userSchema = z.object({
   id: z.uuid(),
-  email: z.email(),
+  email: z.email().nullable(),
+  phone: phoneSchema.nullable().optional(),
+  staffCode: z.string().nullable().optional(),
+  accountStatus: accountStatusSchema.optional(),
+  mobileVerified: z.boolean().optional(),
   displayName: z.string(),
   roles: z.array(userRoleSchema),
   active: z.boolean(),
@@ -268,6 +306,7 @@ export const createBookingSchema = z.object({
   durationMinutes: z.number().int().min(15).max(480),
   customerEmail: z.email().optional(),
   couponCode: z.string().trim().min(1).max(40).optional(),
+  userId: z.uuid().optional(),
 });
 export const updateBookingSchema = z.object({
   machineId: z.uuid().optional(),
@@ -529,6 +568,12 @@ export const inventoryReleasedEventSchema = createEventEnvelopeSchema(
 
 export type RegisterUser = z.infer<typeof registerUserSchema>;
 export type Login = z.infer<typeof loginSchema>;
+export type StaffLogin = z.infer<typeof staffLoginSchema>;
+export type OtpSend = z.infer<typeof otpSendSchema>;
+export type OtpVerify = z.infer<typeof otpVerifySchema>;
+export type CustomerProfileUpdate = z.infer<typeof customerProfileUpdateSchema>;
+export type AccountStatus = z.infer<typeof accountStatusSchema>;
+export type CreateGuestCustomer = z.infer<typeof createGuestCustomerSchema>;
 export type UserRole = z.infer<typeof userRoleSchema>;
 export type User = z.infer<typeof userSchema>;
 export type UserGroup = z.infer<typeof userGroupSchema>;

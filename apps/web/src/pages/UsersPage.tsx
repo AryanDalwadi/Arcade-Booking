@@ -44,7 +44,9 @@ export function UsersPage() {
     useAppSelector((state) => state.identity);
 
   const [nameFilter, setNameFilter] = useState('');
+  const [staffIdFilter, setStaffIdFilter] = useState('');
   const [emailFilter, setEmailFilter] = useState('');
+  const [phoneFilter, setPhoneFilter] = useState('');
   const [groupFilter, setGroupFilter] = useState('ALL');
   const [dense, setDense] = useState(false);
   const [pageSize, setPageSize] = useState(15);
@@ -68,14 +70,18 @@ export function UsersPage() {
 
   const filtered = useMemo(() => {
     const nameTerm = nameFilter.trim().toLowerCase();
+    const staffIdTerm = staffIdFilter.trim().toLowerCase();
     const emailTerm = emailFilter.trim().toLowerCase();
+    const phoneTerm = phoneFilter.trim();
     return users.filter((candidate) => {
       if (nameTerm && !candidate.displayName.toLowerCase().includes(nameTerm)) return false;
-      if (emailTerm && !candidate.email.toLowerCase().includes(emailTerm)) return false;
+      if (staffIdTerm && !(candidate.staffCode ?? '').toLowerCase().includes(staffIdTerm)) return false;
+      if (emailTerm && !(candidate.email ?? '').toLowerCase().includes(emailTerm)) return false;
+      if (phoneTerm && !(candidate.phone ?? '').includes(phoneTerm)) return false;
       if (groupFilter !== 'ALL' && candidate.groupId !== groupFilter) return false;
       return true;
     });
-  }, [users, nameFilter, emailFilter, groupFilter]);
+  }, [users, nameFilter, staffIdFilter, emailFilter, phoneFilter, groupFilter]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const currentPage = Math.min(page, totalPages);
@@ -109,7 +115,7 @@ export function UsersPage() {
   function openEdit(candidate: User) {
     setSelectedUser(candidate);
     setDisplayName(candidate.displayName);
-    setEmail(candidate.email);
+    setEmail(candidate.email ?? '');
     setPassword('');
     setGroupId(candidate.groupId ?? groups[0]?.id ?? '');
     setActive(candidate.active);
@@ -187,9 +193,11 @@ export function UsersPage() {
       />
 
       <FilterBar>
-        <div className="grid gap-4 sm:grid-cols-3">
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
           <FilterTextInput label="Name" value={nameFilter} onChange={(v) => { setNameFilter(v); setPage(1); }} placeholder="Filter name…" />
+          <FilterTextInput label="Staff ID" value={staffIdFilter} onChange={(v) => { setStaffIdFilter(v); setPage(1); }} placeholder="Filter Staff ID…" />
           <FilterTextInput label="Email Address" value={emailFilter} onChange={(v) => { setEmailFilter(v); setPage(1); }} placeholder="Filter email…" />
+          <FilterTextInput label="Mobile" value={phoneFilter} onChange={(v) => { setPhoneFilter(v); setPage(1); }} placeholder="Filter mobile…" />
           <FilterSelect label="User Group" value={groupFilter} onChange={(v) => { setGroupFilter(v); setPage(1); }} options={groupOptions} />
         </div>
       </FilterBar>
@@ -218,6 +226,8 @@ export function UsersPage() {
                 {showActions && <th className={thClass}>Actions</th>}
                 <th className={thClass}>Sr. No.</th>
                 <th className={thClass}>Display Name</th>
+                <th className={thClass}>Staff ID</th>
+                <th className={thClass}>Mobile</th>
                 <th className={thClass}>Email Address</th>
                 <th className={thClass}>User Group</th>
                 <th className={thClass}>Status</th>
@@ -226,7 +236,7 @@ export function UsersPage() {
             <tbody>
               {pageRows.length === 0 && (
                 <tr>
-                  <td className={tdClass} colSpan={showActions ? 6 : 5}>No users found.</td>
+                  <td className={tdClass} colSpan={showActions ? 8 : 7}>No users found.</td>
                 </tr>
               )}
               {pageRows.map((candidate, index) => (
@@ -242,7 +252,9 @@ export function UsersPage() {
                   )}
                   <td className={cellClass}>{(currentPage - 1) * pageSize + index + 1}</td>
                   <td className={cellClass}>{candidate.displayName}</td>
-                  <td className={cellClass}>{candidate.email}</td>
+                  <td className={cellClass}>{candidate.staffCode ?? '—'}</td>
+                  <td className={cellClass}>{candidate.phone ?? '—'}</td>
+                  <td className={cellClass}>{candidate.email ?? '—'}</td>
                   <td className={cellClass}>{candidate.groupName ?? '—'}</td>
                   <td className={cellClass}>
                     <ActiveStatusCell active={candidate.active} />
@@ -267,7 +279,7 @@ export function UsersPage() {
       <Modal
         open={dialogMode !== 'closed'}
         title={dialogMode === 'create' ? 'New user' : 'Edit user'}
-        subtitle={dialogMode === 'edit' ? selectedUser?.email : undefined}
+        subtitle={dialogMode === 'edit' ? (selectedUser?.staffCode || selectedUser?.email || selectedUser?.phone || undefined) : undefined}
         onClose={closeDialog}
         footer={(
           <>
@@ -283,14 +295,26 @@ export function UsersPage() {
               Display Name *
               <input className={inputClass} value={displayName} onChange={(e) => setDisplayName(e.target.value)} required />
             </label>
+            {dialogMode === 'edit' && (
+              <label className={fieldClass}>
+                Staff ID
+                <input className={inputClass} value={selectedUser?.staffCode ?? ''} readOnly />
+              </label>
+            )}
+            {dialogMode === 'edit' && (
+              <label className={fieldClass}>
+                Mobile
+                <input className={inputClass} value={selectedUser?.phone ?? ''} readOnly />
+              </label>
+            )}
             <label className={fieldClass}>
-              Email Address *
+              Email Address {dialogMode === 'create' ? '*' : ''}
               <input
                 className={inputClass}
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                required
+                required={dialogMode === 'create'}
                 readOnly={dialogMode === 'edit'}
               />
             </label>
