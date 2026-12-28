@@ -245,6 +245,7 @@ services:
         JWT_AUDIENCE: arcade-web,
         BOOTSTRAP_ADMIN_EMAIL: "${BOOTSTRAP_ADMIN_EMAIL:-milestone-ui-2259@example.com}",
         INTERNAL_SERVICE_TOKEN: "${INTERNAL_SERVICE_TOKEN:-local-internal-service-token}",
+        DEV_SHOW_OTP: "${DEV_SHOW_OTP:-true}",
       }
 
   catalog:

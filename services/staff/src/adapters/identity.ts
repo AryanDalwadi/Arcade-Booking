@@ -22,6 +22,17 @@ export async function listStaffUsers(): Promise<User[]> {
   return identityFetch<User[]>('/v1/internal/staff-users');
 }
 
+export async function listAdminUsers(): Promise<User[]> {
+  return identityFetch<User[]>('/v1/internal/admin-users');
+}
+
+export async function setStaffCode(id: string, staffCode: string): Promise<User> {
+  return identityFetch<User>(`/v1/internal/users/${id}/staff-code`, {
+    method: 'PATCH',
+    body: JSON.stringify({ staffCode }),
+  });
+}
+
 export async function getIdentityUser(id: string): Promise<User> {
   return identityFetch<User>(`/v1/internal/users/${id}`);
 }

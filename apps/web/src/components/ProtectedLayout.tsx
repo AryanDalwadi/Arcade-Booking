@@ -142,7 +142,7 @@ export function AccountMenu({ user, showModulesLink = false }: { user: SessionUs
             <div className="px-3 py-2">
               <p className="m-0 text-[11px] tracking-[0.14em] text-faint uppercase">Signed in</p>
               <p className="mt-1 mb-0 text-sm font-semibold text-white">{user.displayName}</p>
-              <p className="mt-1 mb-0 text-xs text-muted">{user.email}</p>
+              <p className="mt-1 mb-0 text-xs text-muted">{user.staffCode || user.email}</p>
               <p className="mt-1 mb-0 text-xs text-faint">{role}</p>
             </div>
             <div className="my-1 border-t border-line" />

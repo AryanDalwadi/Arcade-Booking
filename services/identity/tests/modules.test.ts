@@ -28,7 +28,7 @@ async function serve(query: ReturnType<typeof vi.fn>): Promise<string> {
   const app = createHttpApp({
     dbReady: async () => true,
     dependencyReady: () => true,
-    routes: identityRoutes(db, env),
+    routes: identityRoutes(db, env, { get: async () => null, set: async () => undefined, del: async () => undefined, incr: async () => 1, expire: async () => undefined }),
   });
   const server = createServer(app).listen(0);
   servers.push(server);

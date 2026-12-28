@@ -76,7 +76,7 @@ export function RewardsPage() {
                 <div>
                   <p className="text-[11px] uppercase tracking-[0.22em] text-mint">Your rewards</p>
                   <h2 className="mt-1 font-display text-3xl">{user?.displayName ?? 'Your account'}</h2>
-                  <p className="mt-1 text-base text-muted">{user?.email}</p>
+                  <p className="mt-1 text-base text-muted">{user?.phone || user?.email}</p>
                   <p className="mt-2 text-sm text-muted">{dashboard.tier?.name ?? 'Silver'} · {dashboard.pendingPoints} pending · {dashboard.expiringPoints} expiring soon</p>
                 </div>
               </div>

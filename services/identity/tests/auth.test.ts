@@ -20,12 +20,27 @@ afterEach(async () => {
       server.close((error) => error ? reject(error) : resolve()))));
 });
 
-async function serve(query: ReturnType<typeof vi.fn>): Promise<string> {
+function redisMock() {
+  const store = new Map<string, string>();
+  return {
+    get: vi.fn(async (key: string) => store.get(key) ?? null),
+    set: vi.fn(async (key: string, value: string) => { store.set(key, value); }),
+    del: vi.fn(async (key: string) => { store.delete(key); }),
+    incr: vi.fn(async (key: string) => {
+      const next = Number(store.get(key) ?? '0') + 1;
+      store.set(key, String(next));
+      return next;
+    }),
+    expire: vi.fn(async () => undefined),
+  };
+}
+
+async function serve(query: ReturnType<typeof vi.fn>, redis = redisMock()): Promise<string> {
   const db = { query } as unknown as Postgres;
   const app = createHttpApp({
     dbReady: async () => true,
     dependencyReady: () => true,
-    routes: identityRoutes(db, env),
+    routes: identityRoutes(db, env, redis),
   });
   const server = createServer(app).listen(0);
   servers.push(server);
@@ -38,6 +53,10 @@ function userRow(passwordHash: string) {
     id: '10000000-0000-4000-8000-000000000001',
     email: 'player@example.com',
     display_name: 'Test Player',
+    phone: null,
+    staff_code: null,
+    account_status: 'REGISTERED',
+    mobile_verified: false,
     password_hash: passwordHash,
     roles: ['CUSTOMER'],
     active: true,
@@ -111,6 +130,157 @@ describe('identity authentication', () => {
       sub: '10000000-0000-4000-8000-000000000001',
       roles: ['CUSTOMER'],
     });
+  });
+
+  it('sends a visible OTP for a new mobile number', async () => {
+    const origin = await serve(vi.fn(async () => ({ rows: [], rowCount: 0 })));
+    const response = await fetch(`${origin}/v1/auth/otp/send`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ phone: '9876543210', displayName: 'New Player' }),
+    });
+    const body = await response.json() as { data: { sent: boolean; isNewUser: boolean; otp?: string } };
+    expect(response.status).toBe(200);
+    expect(body.data.sent).toBe(true);
+    expect(body.data.isNewUser).toBe(true);
+  });
+
+  it('issues a JWT for a Staff ID and password', async () => {
+    const passwordHash = await bcrypt.hash('ArcadePass123!', 4);
+    const origin = await serve(vi.fn(async () => ({
+      rows: [{ ...userRow(passwordHash), staff_code: 'EMP-001', roles: ['STAFF'] }],
+      rowCount: 1,
+    })));
+    const response = await fetch(`${origin}/v1/auth/staff-login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ staffId: 'emp-001', password: 'ArcadePass123!' }),
+    });
+    const body = await response.json() as { data: { token: string; user: { staffCode: string | null } } };
+    expect(response.status).toBe(200);
+    expect(body.data.user.staffCode).toBe('EMP-001');
+    expect(jwt.verify(body.data.token, env.JWT_SECRET, {
+      issuer: env.JWT_ISSUER,
+      audience: env.JWT_AUDIENCE,
+    })).toMatchObject({ roles: ['STAFF'] });
+  });
+
+  it('lets staff search customers while typing a mobile number', async () => {
+    const origin = await serve(vi.fn(async () => ({
+      rows: [{ ...userRow('hash'), phone: '9876543210', mobile_verified: true }],
+      rowCount: 1,
+    })));
+    const response = await fetch(`${origin}/v1/customers/search?q=98765`, {
+      headers: { 'x-auth-subject': '10000000-0000-4000-8000-000000000099', 'x-auth-roles': 'STAFF' },
+    });
+    const body = await response.json() as { data: Array<{ phone: string }> };
+    expect(response.status).toBe(200);
+    expect(body.data[0]?.phone).toBe('9876543210');
+  });
+
+  it('lets staff look up a customer by mobile number', async () => {
+    const origin = await serve(vi.fn(async () => ({
+      rows: [{ ...userRow('hash'), phone: '9876543210', mobile_verified: true }],
+      rowCount: 1,
+    })));
+    const response = await fetch(`${origin}/v1/customers/lookup?phone=9876543210`, {
+      headers: { 'x-auth-subject': '10000000-0000-4000-8000-000000000099', 'x-auth-roles': 'STAFF' },
+    });
+    const body = await response.json() as { data: { phone: string; accountStatus: string } };
+    expect(response.status).toBe(200);
+    expect(body.data.phone).toBe('9876543210');
+    expect(body.data.accountStatus).toBe('REGISTERED');
+  });
+
+  it('creates a guest customer for walk-in booking', async () => {
+    const origin = await serve(vi.fn(async (sql: string) => {
+      if (sql.includes('WHERE u.phone=$1')) return { rows: [], rowCount: 0 };
+      return {
+        rows: [{
+          ...userRow('hash'),
+          email: null,
+          phone: '9876543210',
+          display_name: 'Walk In',
+          account_status: 'GUEST',
+          mobile_verified: false,
+        }],
+        rowCount: 1,
+      };
+    }));
+    const response = await fetch(`${origin}/v1/customers/guest`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-auth-subject': '10000000-0000-4000-8000-000000000099',
+        'x-auth-roles': 'STAFF',
+      },
+      body: JSON.stringify({ phone: '9876543210', displayName: 'Walk In' }),
+    });
+    const body = await response.json() as { data: { accountStatus: string; mobileVerified: boolean } };
+    expect(response.status).toBe(201);
+    expect(body.data.accountStatus).toBe('GUEST');
+    expect(body.data.mobileVerified).toBe(false);
+  });
+
+  it('upgrades a guest account when the same mobile verifies OTP', async () => {
+    const redis = redisMock();
+    await redis.set('otp:code:9876543210', JSON.stringify({ otp: '123456', displayName: 'Walk In' }));
+    const guest = {
+      ...userRow('hash'),
+      email: null,
+      phone: '9876543210',
+      display_name: 'Walk In',
+      account_status: 'GUEST',
+      mobile_verified: false,
+    };
+    let upgraded = false;
+    const origin = await serve(vi.fn(async (sql: string) => {
+      if (sql.includes('UPDATE users SET account_status')) {
+        upgraded = true;
+        return { rows: [], rowCount: 1 };
+      }
+      return {
+        rows: [upgraded ? { ...guest, account_status: 'REGISTERED', mobile_verified: true } : guest],
+        rowCount: 1,
+      };
+    }), redis);
+    const response = await fetch(`${origin}/v1/auth/otp/verify`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ phone: '9876543210', otp: '123456' }),
+    });
+    const body = await response.json() as { data: { user: { id: string; accountStatus: string; mobileVerified: boolean } } };
+    expect(response.status).toBe(200);
+    expect(body.data.user.id).toBe(guest.id);
+    expect(body.data.user.accountStatus).toBe('REGISTERED');
+    expect(body.data.user.mobileVerified).toBe(true);
+  });
+
+  it('returns the existing customer when guest create repeats the same mobile', async () => {
+    const origin = await serve(vi.fn(async () => ({
+      rows: [{
+        ...userRow('hash'),
+        email: null,
+        phone: '9876543210',
+        display_name: 'Walk In',
+        account_status: 'GUEST',
+        mobile_verified: false,
+      }],
+      rowCount: 1,
+    })));
+    const response = await fetch(`${origin}/v1/customers/guest`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-auth-subject': '10000000-0000-4000-8000-000000000099',
+        'x-auth-roles': 'STAFF',
+      },
+      body: JSON.stringify({ phone: '9876543210', displayName: 'Walk In' }),
+    });
+    const body = await response.json() as { data: { id: string; accountStatus: string } };
+    expect(response.status).toBe(200);
+    expect(body.data.id).toBe('10000000-0000-4000-8000-000000000001');
+    expect(body.data.accountStatus).toBe('GUEST');
   });
 });
 
@@ -205,7 +375,7 @@ describe('identity authorization', () => {
     const app = createHttpApp({
       dbReady: async () => true,
       dependencyReady: () => true,
-      routes: identityRoutes(db, env),
+      routes: identityRoutes(db, env, redisMock()),
     });
     const server = createServer(app).listen(0);
     servers.push(server);

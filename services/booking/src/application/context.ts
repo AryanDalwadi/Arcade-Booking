@@ -8,6 +8,7 @@ import {
   bookingCreatedEventSchema,
   createBookingSchema,
   createPartyBookingSchema,
+  staffClaimPartyHoldSchema,
   updateBookingSchema,
   eventEnvelopeSchema,
   eventTypes,
@@ -28,6 +29,7 @@ import { RedisAdapter } from '../adapters/redis';
 import type { PartyCatalog, QuoteProvider } from '../adapters/catalog';
 import type { SlotAvailability } from '../adapters/inventory';
 import { LoyaltyClient, LoyaltyError } from '../adapters/loyalty';
+import { getIdentityUser } from '../adapters/identity';
 import { availabilitySpanDays, buildPartyAvailability, type AvailabilityOccupancy } from './availability';
 import { quoteAddons, type AddonOfferInput, type QuotedAddonLine } from './partyAddons';
 import { HOLD_TTL_SECONDS, bookingHoldKeys } from './holds';
@@ -243,6 +245,7 @@ export function bookingRoutes(
       machineId: z.uuid(),
       durationMinutes: z.number().int().min(15).max(480),
       startAt: z.iso.datetime(),
+      userId: z.uuid().optional(),
     }).parse(req.body);
     let quote;
     try {
@@ -259,7 +262,7 @@ export function bookingRoutes(
         lines: [{ kind: 'PACKAGE', id: input.machineId, amountCents: quote.amountCents }],
         startAt: input.startAt,
         timeZone: 'Asia/Kolkata',
-        userId: readAuthContext(req)?.subject ?? null,
+        userId: await resolveOfferUserId(req, input.userId),
         couponCode: input.couponCode,
         strictCoupon: Boolean(input.couponCode),
       });
@@ -275,6 +278,7 @@ export function bookingRoutes(
         },
       });
     } catch (error) {
+      if (sendBookingDenied(res, error)) return;
       if (sendTaxError(res, error)) return;
       if (!sendOfferError(res, error)) throw error;
     }
@@ -286,12 +290,20 @@ export function bookingRoutes(
     }
     const auth = readAuthContext(req)!;
     const input = createBookingSchema.parse(req.body);
-    const requestedUserId = typeof req.body?.userId === 'string' ? req.body.userId : '';
     const staff = auth.roles.has('ADMIN') || auth.roles.has('STAFF');
-    const userId = staff && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestedUserId)
-      ? requestedUserId
-      : auth.subject;
-    const customerEmail = auth.email ?? input.customerEmail;
+    let userId = auth.subject;
+    let customerEmail = auth.email ?? input.customerEmail;
+    try {
+      if (staff) await assertStaffVenue(auth, null);
+      if (staff && input.userId) {
+        const customer = await assertBookableCustomer(input.userId);
+        userId = customer.id;
+        customerEmail = customer.email ?? input.customerEmail;
+      }
+    } catch (error) {
+      if (sendBookingDenied(res, error)) return;
+      throw error;
+    }
     let quote;
     try {
       quote = await quotes.quote(input.machineId, input.durationMinutes);
@@ -386,6 +398,7 @@ export function bookingRoutes(
       });
       return res.status(201).json({ success: true, data: booking });
     } catch (error) {
+      if (sendBookingDenied(res, error)) return;
       if (sendTaxError(res, error)) return;
       if (sendOfferError(res, error)) return;
       throw error;
@@ -748,14 +761,20 @@ export function bookingRoutes(
       : 'SELECT * FROM bookings ORDER BY created_at DESC';
     const rows = (await db.query(sql, values)).rows as Array<Record<string, unknown>>;
     const scoped = await scopeStaffBookings(auth, rows);
-    res.json({ success: true, data: await attachLatestCancellation(db, await attachAddonLines(db, scoped)) });
+    res.json({ success: true, data: await attachBillNumbers(db, await attachLatestCancellation(db, await attachAddonLines(db, scoped))) });
   });
   router.post('/party-quote', async (req, res) => {
     const input = createPartyBookingSchema.parse(req.body);
     const quoted = await quoteParty(res, input);
     if (!quoted) return;
     let offers;
+    let offerUserId: string | null = null;
     try {
+      const auth = readAuthContext(req);
+      if (auth && (auth.roles.has('ADMIN') || auth.roles.has('STAFF'))) {
+        await assertStaffVenue(auth, quoted.venueId);
+      }
+      offerUserId = await resolveOfferUserId(req, input.userId);
       offers = await priceBooking(db, loyalty, {
         kind: 'PARTY',
         venueId: quoted.venueId,
@@ -763,11 +782,12 @@ export function bookingRoutes(
         lines: partyLines(quoted.packageCode, quoted.packageCents, quoted.lines),
         startAt: quoted.start.toISOString(),
         timeZone: quoted.zone,
-        userId: readAuthContext(req)?.subject ?? null,
+        userId: offerUserId,
         couponCode: input.couponCode,
         strictCoupon: true,
       });
     } catch (error) {
+      if (sendBookingDenied(res, error)) return;
       if (!sendOfferError(res, error)) throw error;
       return;
     }
@@ -777,7 +797,7 @@ export function bookingRoutes(
       return;
     }
     const offerCents = offers.promotionDiscountCents + offers.couponDiscountCents;
-    const priced = await loyaltyPrice(req, res, loyalty, quoted, points, offerCents);
+    const priced = await loyaltyPrice(req, res, loyalty, quoted, points, offerCents, offerUserId);
     if (!priced) return;
     const cash = points > 0 ? priced.cashCents : offers.payableCents;
     let taxed;
@@ -815,6 +835,9 @@ export function bookingRoutes(
   router.post('/party-holds/:id/claim', requireAuth, async (req, res) => {
     await claimPartyHold(req, res);
   });
+  router.post('/party-holds/:id/staff-claim', requireAnyRole('ADMIN', 'STAFF'), async (req, res) => {
+    await claimPartyHold(req, res, true);
+  });
   router.post('/bookings/:id/payment-window', requireAuth, async (req, res) => {
     await openPaymentWindow(req, res);
   });
@@ -837,6 +860,14 @@ export function bookingRoutes(
     const input = createPartyBookingSchema.parse(req.body);
     const quoted = await quoteParty(res, input);
     if (!quoted) return;
+    let ownerId = auth.subject;
+    try {
+      if (auth.roles.has('ADMIN') || auth.roles.has('STAFF')) await assertStaffVenue(auth, quoted.venueId);
+      ownerId = (await resolveOfferUserId(req, input.userId)) ?? auth.subject;
+    } catch (error) {
+      if (sendBookingDenied(res, error)) return;
+      throw error;
+    }
     const minutes = await holdMinutes(parties);
     const requestedPoints = input.redeemPoints ?? 0;
     if (requestedPoints > 0 && !loyalty) {
@@ -856,7 +887,7 @@ export function bookingRoutes(
           lines: partyLines(quoted.packageCode, quoted.packageCents, quoted.lines),
           startAt: quoted.start.toISOString(),
           timeZone: quoted.zone,
-          userId: auth.subject,
+          userId: ownerId,
           couponCode: input.couponCode,
           strictCoupon: true,
           lock: true,
@@ -866,7 +897,7 @@ export function bookingRoutes(
         }
         if (requestedPoints > 0 && loyalty) {
           placed.current = await loyalty.hold({
-            userId: auth.subject,
+            userId: ownerId,
             holdId: randomUUID(),
             holdExpiresAt: new Date(Date.now() + minutes * 60_000).toISOString(),
             packageCents: quoted.packageCents,
@@ -888,7 +919,7 @@ export function bookingRoutes(
              package_cents, promotion_discount_cents, coupon_discount_cents, coupon_code, promotion_id
            ) VALUES($1,NULL,$2,$3,$4,$5,'PENDING_PAYMENT',$6,$7,$8,$9, now() + make_interval(mins => $10::integer), $11, $12, $13, $14, $15, $16, $17, $18) RETURNING *`,
           [
-            auth.subject,
+            ownerId,
             quoted.start.toISOString(),
             quoted.durationMinutes,
             taxed.payablePaise,
@@ -912,12 +943,12 @@ export function bookingRoutes(
         row.booking_number = await assignBookingNumber(client, String(row.id));
         await saveBookingTax(client, String(row.id), taxed);
         await reserveOffers(client, offers, {
-          userId: auth.subject,
+          userId: ownerId,
           holdId: null,
           bookingId: String(row.id),
           expiresAt: new Date(Date.now() + minutes * 60_000).toISOString(),
         });
-        if (placed.current) await loyalty?.attach(placed.current.id, { bookingId: String(row.id), userId: auth.subject });
+        if (placed.current) await loyalty?.attach(placed.current.id, { bookingId: String(row.id), userId: ownerId });
         return row;
       });
     } catch (error) {
@@ -927,6 +958,7 @@ export function bookingRoutes(
         res.status(409).json({ success: false, message: 'That party slot is already booked', code: 'PARTY_SLOT_UNAVAILABLE' });
         return;
       }
+      if (sendBookingDenied(res, error)) return;
       if (error instanceof LoyaltyError || sendTaxError(res, error) || sendOfferError(res, error)) {
         if (error instanceof LoyaltyError) {
           res.status(error.status).json({ success: false, message: error.message, code: error.code });
@@ -942,6 +974,17 @@ export function bookingRoutes(
     const input = createPartyBookingSchema.parse(req.body);
     const quoted = await quoteParty(res, input);
     if (!quoted) return;
+    let offerUserId: string | null = null;
+    try {
+      const auth = readAuthContext(req);
+      if (auth && (auth.roles.has('ADMIN') || auth.roles.has('STAFF'))) {
+        await assertStaffVenue(auth, quoted.venueId);
+      }
+      offerUserId = await resolveOfferUserId(req, input.userId);
+    } catch (error) {
+      if (sendBookingDenied(res, error)) return;
+      throw error;
+    }
     const minutes = await holdMinutes(parties);
     const token = randomBytes(24).toString('hex');
     let hold;
@@ -977,7 +1020,6 @@ export function bookingRoutes(
         if (!priced.ok) throw new AddonRejected(priced.status, priced.code, priced.message);
         const grossCents = priced.lines.reduce((sum, line) => sum + line.lineTotalCents, quoted.packageCents);
         const requested = input.redeemPoints ?? 0;
-        const user = readAuthContext(req);
         const offers = await priceBooking(client, loyalty, {
           kind: 'PARTY',
           venueId: quoted.venueId,
@@ -985,21 +1027,21 @@ export function bookingRoutes(
           lines: partyLines(quoted.packageCode, quoted.packageCents, priced.lines),
           startAt: quoted.start.toISOString(),
           timeZone: quoted.zone,
-          userId: user?.subject ?? null,
+          userId: offerUserId,
           couponCode: input.couponCode,
           strictCoupon: true,
           lock: true,
         });
-        if (requested > 0 && !user) throw new LoyaltyError(401, 'UNAUTHORIZED', 'Sign in to use reward points');
+        if (requested > 0 && !offerUserId) throw new LoyaltyError(401, 'UNAUTHORIZED', 'Sign in to use reward points');
         if (requested > 0 && !loyalty) throw new LoyaltyError(503, 'LOYALTY_UNAVAILABLE', 'Rewards are unavailable right now');
         if (requested > 0 && !offers.stackWithLoyalty) throw new LoyaltyError(422, 'COUPON_KIND', 'This offer cannot be combined with reward points');
         let cashCents = offers.payableCents;
         let discountCents = 0;
         let points = 0;
         let redemptionId: string | null = null;
-        if (requested > 0 && user && loyalty) {
+        if (requested > 0 && offerUserId && loyalty) {
           const held = await loyalty.hold({
-            userId: user.subject,
+            userId: offerUserId,
             holdId: randomUUID(),
             holdExpiresAt: new Date(Date.now() + minutes * 60_000).toISOString(),
             packageCents: quoted.packageCents,
@@ -1051,7 +1093,7 @@ export function bookingRoutes(
         const row = inserted.rows[0] as { id: string; expires_at: Date | string };
         await saveHoldTax(client, row.id, taxed);
         await reserveOffers(client, offers, {
-          userId: user?.subject ?? null,
+          userId: offerUserId,
           holdId: row.id,
           bookingId: null,
           expiresAt: new Date(row.expires_at).toISOString(),
@@ -1074,7 +1116,7 @@ export function bookingRoutes(
       });
     } catch (error) {
       if (placedId) await loyalty?.release(placedId).catch(() => undefined);
-      if (sendTaxError(res, error) || sendOfferError(res, error)) return;
+      if (sendBookingDenied(res, error) || sendTaxError(res, error) || sendOfferError(res, error)) return;
       if (error instanceof LoyaltyError) {
         res.status(error.status).json({ success: false, message: error.message, code: error.code });
         return;
@@ -1129,15 +1171,23 @@ export function bookingRoutes(
     res.status(204).send();
   }
 
-  async function claimPartyHold(req: Request, res: Response) {
+  async function claimPartyHold(req: Request, res: Response, staffClaim = false) {
     const auth = readAuthContext(req)!;
-    const token = z.object({ token: z.string().min(16).max(200) }).safeParse(req.body);
+    const staffInput = staffClaim ? staffClaimPartyHoldSchema.safeParse(req.body) : null;
+    const token = staffClaim
+      ? staffInput
+      : z.object({ token: z.string().min(16).max(200) }).safeParse(req.body);
     const id = z.uuid().safeParse(req.params.id);
-    if (!token.success || !id.success) {
+    if (!token?.success || !id.success) {
       res.status(400).json({ success: false, message: 'That hold could not be used', code: 'VALIDATION_ERROR' });
       return;
     }
+    let ownerId = auth.subject;
     try {
+      if (staffClaim && staffInput?.success) {
+        await assertBookableCustomer(staffInput.data.userId);
+        ownerId = staffInput.data.userId;
+      }
       const booking = await db.transaction(async (client) => {
         await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))', [id.data]);
         const found = await client.query(
@@ -1146,14 +1196,15 @@ export function bookingRoutes(
         );
         const hold = found.rows[0] as Record<string, unknown> | undefined;
         if (!hold) throw new HoldMissing();
+        if (staffClaim) await assertStaffVenue(auth, String(hold.venue_id));
         if (hold.booking_id) {
           const existing = await client.query('SELECT * FROM bookings WHERE id=$1', [hold.booking_id]);
           const row = existing.rows[0] as Record<string, unknown> | undefined;
-          if (!row || row.user_id !== auth.subject) throw new HoldMissing();
+          if (!row || row.user_id !== ownerId) throw new HoldMissing();
           if (row.status === 'PAYMENT_FAILED' || row.status === 'CANCELLED' || new Date(String(row.hold_expires_at)) <= new Date()) {
             throw new HoldExpired();
           }
-          if (row.loyalty_redemption_id) await loyalty?.attach(String(row.loyalty_redemption_id), { bookingId: String(row.id), userId: auth.subject });
+          if (row.loyalty_redemption_id) await loyalty?.attach(String(row.loyalty_redemption_id), { bookingId: String(row.id), userId: ownerId });
           return row;
         }
         if (new Date(String(hold.expires_at)) <= new Date()) throw new HoldExpired();
@@ -1173,7 +1224,7 @@ export function bookingRoutes(
              tax_snapshot, taxable_cents, cgst_cents, sgst_cents, igst_cents
            ) VALUES($1,NULL,$2,$3,$4,$5,'PENDING_PAYMENT',$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19::jsonb,$20,$21,$22,$23) RETURNING *`,
           [
-            auth.subject,
+            ownerId,
             start.toISOString(),
             hold.duration_minutes,
             hold.amount_cents,
@@ -1201,7 +1252,7 @@ export function bookingRoutes(
         const row = inserted.rows[0] as Record<string, unknown>;
         row.booking_number = await assignBookingNumber(client, String(row.id));
         await client.query('UPDATE party_holds SET booking_id=$2 WHERE id=$1', [id.data, row.id]);
-        await attachHoldOffers(client, id.data, String(row.id), auth.subject);
+        await attachHoldOffers(client, id.data, String(row.id), ownerId);
         await client.query(
           `INSERT INTO booking_addons(
              booking_id, addon_id, line_key, name, pricing_model, unit_price_cents, quantity, guest_count, line_total_cents, currency
@@ -1216,7 +1267,7 @@ export function bookingRoutes(
           [id.data, row.id],
         );
         if (row.loyalty_redemption_id) {
-          await loyalty?.attach(String(row.loyalty_redemption_id), { bookingId: String(row.id), userId: auth.subject });
+          await loyalty?.attach(String(row.loyalty_redemption_id), { bookingId: String(row.id), userId: ownerId });
         }
         return row;
       });
@@ -1229,6 +1280,7 @@ export function bookingRoutes(
         actorId: auth.subject,
       });
     } catch (error) {
+      if (sendBookingDenied(res, error)) return;
       if (error instanceof HoldExpired) {
         res.status(409).json({ success: false, message: 'This reservation time ran out. Choose the time again.', code: 'HOLD_EXPIRED' });
         return;
@@ -1747,6 +1799,22 @@ export async function reservedChoiceQuantities(
   return reserved;
 }
 
+async function attachBillNumbers(db: Postgres, rows: Array<Record<string, unknown>>) {
+  if (rows.length === 0) return rows;
+  const bills = (await db.query<{ booking_id: string; document_number: string }>(
+    `SELECT DISTINCT ON (booking_id) booking_id, document_number
+     FROM booking_documents
+     WHERE booking_id = ANY($1::uuid[]) AND kind = 'BILL'
+     ORDER BY booking_id, issued_at DESC, sequence_no DESC`,
+    [rows.map((row) => String(row.id))],
+  )).rows;
+  const byBooking = new Map(bills.map((row) => [row.booking_id, row.document_number]));
+  return rows.map((row) => ({
+    ...row,
+    billNumber: byBooking.get(String(row.id)) ?? null,
+  }));
+}
+
 async function attachLatestCancellation(db: Postgres, rows: Array<Record<string, unknown>>) {
   if (rows.length === 0) return rows;
   const latest = (await db.query<{
@@ -1812,10 +1880,12 @@ async function loyaltyPrice(
   quoted: { packageCents: number; amountCents: number; packageCode: string; venueId: string; lines: QuotedAddonLine[] },
   redeemPoints: number,
   couponCents: number,
+  userId?: string | null,
 ) {
   if (redeemPoints <= 0) return { cashCents: quoted.amountCents, discountCents: 0, points: 0 };
   const user = readAuthContext(req);
-  if (!user) {
+  const ownerId = userId ?? user?.subject ?? null;
+  if (!ownerId) {
     res.status(401).json({ success: false, message: 'Sign in to use reward points', code: 'UNAUTHORIZED' });
     return null;
   }
@@ -1825,7 +1895,7 @@ async function loyaltyPrice(
   }
   try {
     return await loyalty.preview({
-      userId: user.subject,
+      userId: ownerId,
       packageCents: quoted.packageCents,
       addonCents: Math.max(0, quoted.amountCents - quoted.packageCents),
       packageCode: quoted.packageCode,
@@ -1992,6 +2062,38 @@ function canManageBooking(
   return roles.has('ADMIN') || roles.has('STAFF') || subject === ownerId;
 }
 
+class BookingDenied extends Error {
+  constructor(readonly status: number, readonly code: string, message: string) {
+    super(message);
+  }
+}
+
+function sendBookingDenied(res: Response, error: unknown): boolean {
+  if (!(error instanceof BookingDenied)) return false;
+  res.status(error.status).json({ success: false, message: error.message, code: error.code });
+  return true;
+}
+
+async function assertBookableCustomer(userId: string) {
+  const user = await getIdentityUser(userId);
+  if (!user) throw new BookingDenied(404, 'CUSTOMER_NOT_FOUND', 'That customer was not found');
+  if (!user.active) throw new BookingDenied(409, 'CUSTOMER_INACTIVE', 'This customer account is inactive');
+  if (!user.roles.includes('CUSTOMER') || user.roles.includes('STAFF') || user.roles.includes('ADMIN')) {
+    throw new BookingDenied(409, 'STAFF_PHONE', 'Walk-in booking cannot use a staff account');
+  }
+  return user;
+}
+
+async function resolveOfferUserId(req: Request, requestedUserId?: string): Promise<string | null> {
+  const auth = readAuthContext(req);
+  const staff = Boolean(auth && (auth.roles.has('ADMIN') || auth.roles.has('STAFF')));
+  if (staff && requestedUserId) {
+    const customer = await assertBookableCustomer(requestedUserId);
+    return customer.id;
+  }
+  return auth?.subject ?? null;
+}
+
 async function staffVenueScope(auth: { subject: string; roles: { has(role: string): boolean } }) {
   if (auth.roles.has('ADMIN')) return { admin: true, venueIds: [] as string[] };
   if (!auth.roles.has('STAFF')) return { admin: false, venueIds: [] as string[] };
@@ -2027,6 +2129,24 @@ async function staffCanSeeBooking(
   if (auth.roles.has('ADMIN') || !auth.roles.has('STAFF')) return true;
   const scoped = await scopeStaffBookings(auth, [row]);
   return scoped.length === 1;
+}
+
+async function assertStaffVenue(
+  auth: { subject: string; roles: { has(role: string): boolean } },
+  venueId: string | null,
+) {
+  if (auth.roles.has('ADMIN') || !auth.roles.has('STAFF')) return;
+  const scope = await staffVenueScope(auth);
+  if (scope.admin) return;
+  if (venueId) {
+    if (!scope.venueIds.includes(venueId)) {
+      throw new BookingDenied(403, 'VENUE_SCOPE_DENIED', 'This venue is outside your assignment');
+    }
+    return;
+  }
+  if (scope.venueIds.length === 0) {
+    throw new BookingDenied(403, 'VENUE_SCOPE_DENIED', 'This venue is outside your assignment');
+  }
 }
 
 function editableStatus(status: string) {

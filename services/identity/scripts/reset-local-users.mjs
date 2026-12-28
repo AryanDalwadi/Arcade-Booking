@@ -18,11 +18,11 @@ const groups = await client.query(
   "SELECT id, name FROM user_groups WHERE name IN ('CUSTOMER', 'ADMIN')",
 );
 
-async function createUser(email, displayName, password, roleName) {
+async function createUser(email, displayName, password, roleName, phone = null) {
   const hash = await bcrypt.hash(password, 12);
   const inserted = await client.query(
-    'INSERT INTO users(email, display_name, password_hash) VALUES ($1, $2, $3) RETURNING id, email',
-    [email.toLowerCase(), displayName, hash],
+    'INSERT INTO users(email, display_name, password_hash, phone) VALUES ($1, $2, $3, $4) RETURNING id, email',
+    [email.toLowerCase(), displayName, hash, phone],
   );
   const group = groups.rows.find((g) => g.name === roleName);
   if (!group) throw new Error(`Missing group ${roleName}`);
@@ -35,7 +35,7 @@ async function createUser(email, displayName, password, roleName) {
 
 const created = [];
 created.push(await createUser('aryan@test.com', 'Aryan', 'Aryan@123', 'ADMIN'));
-created.push(await createUser('customer@gmail.com', 'Customer', 'Customer@123', 'CUSTOMER'));
+created.push(await createUser('customer@gmail.com', 'Customer', 'Customer@123', 'CUSTOMER', '9999990001'));
 await client.query('COMMIT');
 
 const verify = await client.query(`

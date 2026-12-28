@@ -1,11 +1,11 @@
 import { createAsyncThunk, createSlice } from '@reduxjs/toolkit';
-import type { ApiSuccess, Login, RegisterUser, User, UserRole } from '@arcade/contracts';
+import type { ApiSuccess, StaffLogin, User, UserRole } from '@arcade/contracts';
 import { api } from '../api';
 
 export const AUTH_TOKEN_KEY = 'arcade.auth.token';
 export const AUTH_USER_KEY = 'arcade.auth.user';
 
-export type SessionUser = Pick<User, 'id' | 'displayName' | 'email' | 'roles'>;
+export type SessionUser = Pick<User, 'id' | 'displayName' | 'email' | 'roles'> & { staffCode?: string | null };
 type Session = { token: string; user: SessionUser };
 const validRoles = new Set<UserRole>(['CUSTOMER', 'STAFF', 'ADMIN']);
 
@@ -23,7 +23,7 @@ function readSession(): Session | null {
     if (!token || !rawUser) return null;
     const user = JSON.parse(rawUser) as Partial<SessionUser>;
     if (
-      !user.id || !user.displayName || !user.email || !Array.isArray(user.roles) ||
+      !user.id || !user.displayName || !Array.isArray(user.roles) ||
       !user.roles.every((role) => validRoles.has(role))
     ) return null;
     return { token, user: user as SessionUser };
@@ -52,26 +52,15 @@ function initialState(): AuthState {
   };
 }
 
-export const login = createAsyncThunk<Session, Login>(
+export const login = createAsyncThunk<Session, StaffLogin>(
   'auth/login',
   async (credentials) => {
-    const response = await api<ApiSuccess<Session>>('/api/identity/auth/login', {
+    const response = await api<ApiSuccess<Session>>('/api/identity/auth/staff-login', {
       method: 'POST',
       body: JSON.stringify(credentials),
     });
     persistSession(response.data);
     return response.data;
-  },
-);
-
-export const register = createAsyncThunk<Session, RegisterUser>(
-  'auth/register',
-  async (details, { dispatch }) => {
-    await api<ApiSuccess<User>>('/api/identity/auth/register', {
-      method: 'POST',
-      body: JSON.stringify(details),
-    });
-    return dispatch(login({ email: details.email, password: details.password })).unwrap();
   },
 );
 
@@ -86,38 +75,24 @@ const authSlice = createSlice({
       state.error = null;
       removeSession();
     },
-    clearAuthError(state) {
-      state.error = null;
-    },
   },
   extraReducers: (builder) => {
     builder
-      .addMatcher(
-        (action) => action.type === login.pending.type || action.type === register.pending.type,
-        (state) => {
-          state.status = 'loading';
-          state.error = null;
-        },
-      )
-      .addMatcher(
-        (action): action is ReturnType<typeof login.fulfilled> | ReturnType<typeof register.fulfilled> =>
-          action.type === login.fulfilled.type || action.type === register.fulfilled.type,
-        (state, action) => {
-          state.status = 'succeeded';
-          state.token = action.payload.token;
-          state.user = action.payload.user;
-        },
-      )
-      .addMatcher(
-        (action): action is ReturnType<typeof login.rejected> | ReturnType<typeof register.rejected> =>
-          action.type === login.rejected.type || action.type === register.rejected.type,
-        (state, action) => {
-          state.status = 'failed';
-          state.error = action.error.message ?? 'Authentication failed';
-        },
-      );
+      .addCase(login.pending, (state) => {
+        state.status = 'loading';
+        state.error = null;
+      })
+      .addCase(login.fulfilled, (state, action) => {
+        state.status = 'succeeded';
+        state.token = action.payload.token;
+        state.user = action.payload.user;
+      })
+      .addCase(login.rejected, (state, action) => {
+        state.status = 'failed';
+        state.error = action.error.message ?? 'Authentication failed';
+      });
   },
 });
 
-export const { clearAuthError, logout } = authSlice.actions;
+export const { logout } = authSlice.actions;
 export default authSlice.reducer;

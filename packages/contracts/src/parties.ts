@@ -185,11 +185,19 @@ export const createPartyBookingSchema = z.object({
   couponCode: z.string().trim().min(1).max(40).optional(),
   replaceHoldId: z.uuid().optional(),
   replaceHoldToken: z.string().min(16).max(200).optional(),
+  userId: z.uuid().optional(),
 }).superRefine((value, context) => {
   const keys = value.addons?.map((item) => `${item.addonId}:${item.sizeId ?? ''}`) ?? [];
   if (new Set(keys).size !== keys.length) {
     context.addIssue({ code: 'custom', message: 'Each size can be chosen once', path: ['addons'] });
   }
+});
+
+export const staffClaimPartyHoldSchema = z.object({
+  token: z.string().min(16).max(200),
+  userId: z.uuid(),
+  couponCode: z.string().trim().min(1).max(40).optional(),
+  redeemPoints: z.number().int().nonnegative().max(1_000_000).optional(),
 });
 
 export const addonCategorySchema = z.object({
@@ -499,6 +507,7 @@ export type UpdatePartyRoom = z.infer<typeof updatePartyRoomSchema>;
 export type VenueHour = z.infer<typeof venueHourSchema>;
 export type VenueBlackout = z.infer<typeof venueBlackoutSchema>;
 export type CreatePartyBooking = z.infer<typeof createPartyBookingSchema>;
+export type StaffClaimPartyHold = z.infer<typeof staffClaimPartyHoldSchema>;
 export type AddonPricingModel = z.infer<typeof addonPricingModelSchema>;
 export type AddonCategory = z.infer<typeof addonCategorySchema>;
 export type CreateAddonCategory = z.infer<typeof createAddonCategorySchema>;

@@ -36,7 +36,7 @@ export function LoyaltyPage() {
   const [rewards, setRewards] = useState<LoyaltyReward[]>([]);
   const [report, setReport] = useState<Report | null>(null);
   const [customerEmail, setCustomerEmail] = useState('');
-  const [account, setAccount] = useState<{ id: string; email: string; displayName: string } | null>(null);
+  const [account, setAccount] = useState<{ id: string; email: string | null; displayName: string; phone?: string | null } | null>(null);
   const [customer, setCustomer] = useState<CustomerView | null>(null);
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
@@ -105,8 +105,8 @@ export function LoyaltyPage() {
 
   async function findAccount(email: string) {
     const needle = email.trim().toLowerCase();
-    const users = await api<{ data: Array<{ id: string; email: string; displayName: string }> }>('/api/identity/users');
-    const match = users.data.find((user) => user.email.toLowerCase() === needle);
+    const users = await api<{ data: Array<{ id: string; email: string | null; displayName: string; phone?: string | null }> }>('/api/identity/users');
+    const match = users.data.find((user) => (user.email ?? '').toLowerCase() === needle);
     if (!match) throw new ApiError('No account uses that email', 404);
     return match;
   }
@@ -355,7 +355,7 @@ export function LoyaltyPage() {
   );
 }
 
-function CustomerHero({ account, dashboard }: { account: { displayName: string; email: string }; dashboard: LoyaltyDashboard }) {
+function CustomerHero({ account, dashboard }: { account: { displayName: string; email: string | null; phone?: string | null }; dashboard: LoyaltyDashboard }) {
   const tierName = dashboard.tier?.name ?? 'No tier';
   return (
     <article className="rounded-2xl border border-mint/40 bg-panel p-6 shadow-[0_0_36px_#22d3ee22]">
@@ -367,7 +367,7 @@ function CustomerHero({ account, dashboard }: { account: { displayName: string; 
           <div>
             <p className="text-[11px] uppercase tracking-[0.22em] text-mint">Signed-in customer</p>
             <h3 className="mt-1 text-3xl">{account.displayName}</h3>
-            <p className="mt-1 text-base text-mist">{account.email}</p>
+            <p className="mt-1 text-base text-mist">{account.email || account.phone || 'No email'}</p>
             <p className="mt-2 text-sm text-muted">{tierName} · {dashboard.pendingPoints} pending</p>
           </div>
         </div>

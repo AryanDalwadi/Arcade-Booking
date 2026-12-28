@@ -4,7 +4,10 @@ import type { GatewayConfig } from './config.js';
 
 const publicPaths = new Set([
   '/api/identity/auth/login',
+  '/api/identity/auth/staff-login',
   '/api/identity/auth/register',
+  '/api/identity/auth/otp/send',
+  '/api/identity/auth/otp/verify',
   '/api/payment/webhooks/razorpay',
 ]);
 

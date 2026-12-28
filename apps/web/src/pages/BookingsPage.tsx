@@ -28,6 +28,7 @@ import { confirmRazorpayCheckout, createCheckoutOrder, simulateCheckout, syncPai
 import { openRazorpayCheckout } from '../features/razorpayCheckout';
 import { fetchMachines } from '../features/catalogSlice';
 import { fetchUsers } from '../features/identitySlice';
+import { listPackageTemplates } from '../features/partiesApi';
 import { useMenuAccess } from '../features/menuAccess';
 import { api } from '../api';
 import { useAppDispatch, useAppSelector } from '../store';
@@ -48,7 +49,7 @@ export function BookingsPage({ portal }: { portal: 'customer' | 'admin' }) {
   const dispatch = useAppDispatch();
   const user = useAppSelector((state) => state.auth.user);
   const menuRights = useMenuAccess('/admin/bookings');
-  const canAdd = portal === 'customer' || menuRights.canAdd;
+  const canAdd = portal === 'customer';
   const canEdit = portal === 'customer' || menuRights.canEdit;
   const canDelete = portal === 'customer' || menuRights.canDelete;
   const { machines, status: machinesStatus } = useAppSelector((state) => state.catalog);
@@ -97,10 +98,17 @@ export function BookingsPage({ portal }: { portal: 'customer' | 'admin' }) {
   const [durationMinutes, setDurationMinutes] = useState(60);
   const [paidBookingIds, setPaidBookingIds] = useState<string[]>([]);
   const [detail, setDetail] = useState<BookingListItem | null>(null);
+  const [packageNames, setPackageNames] = useState<Record<string, string>>({});
 
   useEffect(() => {
     void dispatch(fetchMachines());
   }, [dispatch]);
+
+  useEffect(() => {
+    void listPackageTemplates()
+      .then((templates) => setPackageNames(Object.fromEntries(templates.map((item) => [item.code, item.name]))))
+      .catch(() => setPackageNames({}));
+  }, []);
 
   useEffect(() => {
     if (portal === 'admin') void dispatch(fetchUsers());
@@ -190,16 +198,17 @@ export function BookingsPage({ portal }: { portal: 'customer' | 'admin' }) {
       if (toDate && day > toDate) return false;
       if (addonTerm && !(booking.addons ?? []).some((line) => line.name.toLowerCase().includes(addonTerm))) return false;
       if (machineTerm) {
-        const machineName = bookingLabel(booking, machines);
-        if (!machineName.toLowerCase().includes(machineTerm)) return false;
+        const machineName = bookingLabel(booking, machines, packageNames);
+        if (!machineName.toLowerCase().includes(machineTerm) && !(booking.packageCode ?? '').toLowerCase().includes(machineTerm)) return false;
       }
       if (portal === 'admin' && playerTerm) {
-        const label = userLabel(booking.userId, users).toLowerCase();
-        if (!label.includes(playerTerm)) return false;
+        const match = users.find((candidate) => candidate.id === booking.userId);
+        const haystack = `${match?.displayName ?? ''} ${match?.phone ?? ''} ${match?.email ?? ''}`.toLowerCase();
+        if (!haystack.includes(playerTerm)) return false;
       }
       return true;
     });
-  }, [visibleBookings, statusFilter, machineFilter, playerFilter, addonFilter, fromDate, toDate, machines, portal, users]);
+  }, [visibleBookings, statusFilter, machineFilter, playerFilter, addonFilter, fromDate, toDate, machines, portal, users, packageNames]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const currentPage = Math.min(page, totalPages);
@@ -427,7 +436,7 @@ export function BookingsPage({ portal }: { portal: 'customer' | 'admin' }) {
     : [];
   const cellClass = dense ? `${tdClass} !py-2` : tdClass;
   const loading = listStatus === 'loading' || listStatus === 'idle';
-  const columnCount = (portal === 'admin' ? 1 : 0) + 7;
+  const columnCount = portal === 'admin' ? 7 : 5;
 
   return (
     <>
@@ -444,9 +453,9 @@ export function BookingsPage({ portal }: { portal: 'customer' | 'admin' }) {
       <FilterBar>
         <div className={`grid gap-4 ${portal === 'admin' ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}>
           {portal === 'admin' && (
-            <FilterTextInput label="Player" value={playerFilter} onChange={(value) => { setPlayerFilter(value); setPage(1); }} placeholder="Filter player…" />
+            <FilterTextInput label="User" value={playerFilter} onChange={(value) => { setPlayerFilter(value); setPage(1); }} placeholder="Filter name or mobile…" />
           )}
-          <FilterTextInput label="Machine / party" value={machineFilter} onChange={(value) => { setMachineFilter(value); setPage(1); }} placeholder="Filter machine or party…" />
+          <FilterTextInput label="Package / machine" value={machineFilter} onChange={(value) => { setMachineFilter(value); setPage(1); }} placeholder="Filter package or machine…" />
           <FilterSelect label="Status" value={statusFilter} onChange={(value) => { setStatusFilter(value); setPage(1); }} options={statusOptions} />
           {portal === 'admin' && (
             <>
@@ -490,7 +499,7 @@ export function BookingsPage({ portal }: { portal: 'customer' | 'admin' }) {
           {openRequests.map((booking) => (
             <article key={booking.id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line p-4">
               <div>
-                <p className="m-0 font-semibold">{userLabel(booking.userId, users)} · {bookingLabel(booking, machines)}</p>
+                <p className="m-0 font-semibold">{userName(booking.userId, users)} · {bookingLabel(booking, machines, packageNames)}</p>
                 <p className="m-0 mt-1 text-sm text-muted">
                   {new Date(booking.startAt).toLocaleString()} · {booking.cancellationReason ?? 'Cancellation requested'}
                   {booking.cancellationRefundCents != null ? ` · Refund ${formatMoney(booking.cancellationRefundCents, booking.cancellationCurrency || booking.currency)}` : ''}
@@ -513,12 +522,11 @@ export function BookingsPage({ portal }: { portal: 'customer' | 'admin' }) {
             <thead>
               <tr>
                 <th className={thClass}>Actions</th>
-                <th className={thClass}>Sr. No.</th>
-                {portal === 'admin' && <th className={thClass}>User</th>}
-                <th className={thClass}>Machine / party</th>
-                <th className={thClass}>Start</th>
-                <th className={thClass}>Duration</th>
-                <th className={thClass}>Amount</th>
+                {portal === 'admin' && <th className={thClass}>User name</th>}
+                {portal === 'admin' && <th className={thClass}>Mobile number</th>}
+                <th className={thClass}>Bill no</th>
+                <th className={thClass}>Booking date and time</th>
+                <th className={thClass}>Package / machine</th>
                 <th className={thClass}>Status</th>
               </tr>
             </thead>
@@ -528,7 +536,7 @@ export function BookingsPage({ portal }: { portal: 'customer' | 'admin' }) {
                   <td className={tdClass} colSpan={columnCount}>No bookings found.</td>
                 </tr>
               )}
-              {pageRows.map((booking, index) => {
+              {pageRows.map((booking) => {
                 const captured = paymentCaptured(booking);
                 const editable = canEdit && !captured && Boolean(booking.machineId) && (booking.status === 'PENDING_PAYMENT' || booking.status === 'PAYMENT_FAILED');
                 const removable = canDelete && !captured && booking.status !== 'CANCELLED';
@@ -550,19 +558,11 @@ export function BookingsPage({ portal }: { portal: 'customer' | 'admin' }) {
                         {removable && <button type="button" className={textButtonClass} onClick={() => setDeleteTarget(booking)}>Delete</button>}
                       </div>
                     </td>
-                    <td className={cellClass}>{(currentPage - 1) * pageSize + index + 1}</td>
-                    {portal === 'admin' && <td className={cellClass}>{userLabel(booking.userId, users)}</td>}
-                    <td className={cellClass}>
-                      <div>{booking.bookingNumber ? `${booking.bookingNumber} · ` : ''}{bookingLabel(booking, machines)}</div>
-                      {(booking.addons ?? []).length > 0 && (
-                        <div className="mt-1 text-xs text-muted">
-                          {booking.addons?.map((line) => `${line.name} × ${line.quantity}`).join(', ')}
-                        </div>
-                      )}
-                    </td>
-                    <td className={cellClass}>{new Date(booking.startAt).toLocaleString()}</td>
-                    <td className={cellClass}>{booking.durationMinutes} min</td>
-                    <td className={cellClass}>{formatMoney(booking.amountCents, booking.currency)}</td>
+                    {portal === 'admin' && <td className={cellClass}>{userName(booking.userId, users)}</td>}
+                    {portal === 'admin' && <td className={`${cellClass} whitespace-nowrap`}>{userPhone(booking.userId, users)}</td>}
+                    <td className={`${cellClass} whitespace-nowrap`}>{booking.billNumber || booking.bookingNumber || '—'}</td>
+                    <td className={`${cellClass} whitespace-nowrap`}>{formatBookingWhen(booking.startAt)}</td>
+                    <td className={cellClass}>{bookingLabel(booking, machines, packageNames)}</td>
                     <td className={cellClass}>
                       <div className="flex items-center gap-3">
                         <b className={statusPillClass}>{booking.status.replaceAll('_', ' ')}</b>
@@ -603,8 +603,8 @@ export function BookingsPage({ portal }: { portal: 'customer' | 'admin' }) {
       <Modal
         open={detail !== null}
         wide
-        title={detail ? bookingLabel(detail, machines) : 'Booking'}
-        subtitle={detail && portal === 'admin' ? userLabel(detail.userId, users) : undefined}
+        title={detail ? bookingLabel(detail, machines, packageNames) : 'Booking'}
+        subtitle={detail && portal === 'admin' ? userName(detail.userId, users) : undefined}
         onClose={() => setDetail(null)}
         footer={<button type="button" className={secondaryButtonClass()} onClick={() => setDetail(null)}>Close</button>}
       >
@@ -643,7 +643,7 @@ export function BookingsPage({ portal }: { portal: 'customer' | 'admin' }) {
               <Select value={customerId} onChange={(event) => setCustomerId(event.target.value)} required>
                 <option value="">Select a player</option>
                 {users.map((candidate) => (
-                  <option key={candidate.id} value={candidate.id}>{candidate.displayName} ({candidate.email})</option>
+                  <option key={candidate.id} value={candidate.id}>{candidate.displayName} ({candidate.email || candidate.phone || 'no email'})</option>
                 ))}
               </Select>
             </label>
@@ -691,7 +691,7 @@ export function BookingsPage({ portal }: { portal: 'customer' | 'admin' }) {
       <Modal
         open={cancelTarget !== null}
         title="Cancel booking?"
-        subtitle={cancelTarget ? bookingLabel(cancelTarget, machines) : undefined}
+        subtitle={cancelTarget ? bookingLabel(cancelTarget, machines, packageNames) : undefined}
         onClose={() => { if (!cancelBusy) setCancelTarget(null); }}
         footer={(
           <>
@@ -729,7 +729,7 @@ export function BookingsPage({ portal }: { portal: 'customer' | 'admin' }) {
       <Modal
         open={decisionBooking !== null}
         title={decisionKind === 'REJECT' ? 'Reject cancellation?' : 'Approve cancellation?'}
-        subtitle={decisionBooking ? `${userLabel(decisionBooking.userId, users)} · ${bookingLabel(decisionBooking, machines)}` : undefined}
+        subtitle={decisionBooking ? `${userName(decisionBooking.userId, users)} · ${bookingLabel(decisionBooking, machines, packageNames)}` : undefined}
         onClose={closeDecision}
         footer={(
           <>
@@ -807,18 +807,28 @@ function canPolicyCancel(booking: BookingListItem, staff: boolean, cutoffHours: 
   return Number.isFinite(start) && start - Date.now() >= cutoffHours * 3_600_000;
 }
 
-function bookingLabel(booking: BookingListItem, machines: { id: string; name: string }[]): string {
-  if (booking.packageCode) {
-    const guests = booking.guestCount ? ` · ${booking.guestCount} guests` : '';
-    return `${booking.packageCode} party${guests}`;
-  }
+function bookingLabel(booking: BookingListItem, machines: { id: string; name: string }[], packageNames: Record<string, string> = {}): string {
+  if (booking.packageCode) return packageNames[booking.packageCode] ?? booking.packageCode;
   if (!booking.machineId) return 'Party';
   return machines.find((machine) => machine.id === booking.machineId)?.name ?? booking.machineId;
 }
 
-function userLabel(userId: string, users: { id: string; displayName: string; email: string }[]): string {
-  const match = users.find((candidate) => candidate.id === userId);
-  return match ? `${match.displayName} (${match.email})` : userId;
+function userName(userId: string, users: { id: string; displayName: string }[]): string {
+  return users.find((candidate) => candidate.id === userId)?.displayName ?? userId;
+}
+
+function userPhone(userId: string, users: { id: string; phone?: string | null }[]): string {
+  return users.find((candidate) => candidate.id === userId)?.phone || '—';
+}
+
+function formatBookingWhen(value: string) {
+  return new Date(value).toLocaleString(undefined, {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
 }
 
 function formatMoney(amountCents: number, currency: string): string {

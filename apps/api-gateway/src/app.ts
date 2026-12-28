@@ -79,6 +79,7 @@ export function createApp(
     request.method === 'GET'
       ? staffOrAdmin(request, response, next)
       : adminOnly(request, response, next));
+  app.use('/api/identity/customers', staffOrAdmin);
   app.use('/api/identity/user-groups', (request, response, next) =>
     request.method === 'GET'
       ? staffOrAdmin(request, response, next)
@@ -117,6 +118,15 @@ export function createApp(
     return staffOrAdmin(request, response, next);
   });
   app.use('/api/notification', staffOrAdmin);
+  app.use('/api/booking', (request, response, next) => {
+    const path = request.path.startsWith('/api/booking')
+      ? request.path.slice('/api/booking'.length) || '/'
+      : request.path;
+    if (request.method === 'POST' && /^\/party-holds\/[^/]+\/staff-claim$/.test(path)) {
+      return staffOrAdmin(request, response, next);
+    }
+    return next();
+  });
   app.use('/api/inventory', (request, response, next) => {
     const path = request.path.startsWith('/api/inventory') ? request.path : `/api/inventory${request.path}`;
     return isPublicInventoryRead(request.method, path) ? next() : staffOrAdmin(request, response, next);

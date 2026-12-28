@@ -222,6 +222,23 @@ describe('API gateway', () => {
     expect(await response.json()).toMatchObject({ code: 'ROLE_REQUIRED' });
   });
 
+  it('reserves customer lookup and staff party claim for staff', async () => {
+    const secret = 'a-test-secret-with-32-characters';
+    const origin = await serve({ JWT_SECRET: secret });
+    const customer = jwt.sign({ sub: 'customer-1', roles: ['CUSTOMER'] }, secret);
+    expect((await fetch(`${origin}/api/identity/customers/lookup?phone=9876543210`, {
+      headers: { authorization: `Bearer ${customer}` },
+    })).status).toBe(403);
+    expect((await fetch(`${origin}/api/identity/customers/search?q=987`, {
+      headers: { authorization: `Bearer ${customer}` },
+    })).status).toBe(403);
+    expect((await fetch(`${origin}/api/booking/party-holds/30000000-0000-4000-8000-000000000001/staff-claim`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${customer}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ token: 'a'.repeat(24), userId: '10000000-0000-4000-8000-000000000001' }),
+    })).status).toBe(403);
+  });
+
   it('reserves identity user mutations for administrators', async () => {
     const secret = 'a-test-secret-with-32-characters';
     const origin = await serve({ JWT_SECRET: secret });

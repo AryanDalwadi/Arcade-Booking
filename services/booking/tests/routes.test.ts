@@ -322,4 +322,21 @@ describe('booking ownership and pricing', () => {
     expect(cancelled.status).toBe(200);
     expect(await cancelled.json()).toMatchObject({ data: { status: 'CANCELLED' } });
   });
+
+  it('requires staff to claim a party hold for a customer', async () => {
+    const origin = await serve({} as Postgres, {} as RedisAdapter, { quote: vi.fn() });
+    const customer = await fetch(`${origin}/v1/party-holds/30000000-0000-4000-8000-000000000001/staff-claim`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-auth-subject': '10000000-0000-4000-8000-000000000001',
+        'x-auth-roles': 'CUSTOMER',
+      },
+      body: JSON.stringify({
+        token: 'a'.repeat(24),
+        userId: '10000000-0000-4000-8000-000000000001',
+      }),
+    });
+    expect(customer.status).toBe(403);
+  });
 });

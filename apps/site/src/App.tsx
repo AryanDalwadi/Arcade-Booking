@@ -9,6 +9,7 @@ import { GamesPage } from './pages/GamesPage';
 import { HomePage } from './pages/HomePage';
 import { LocationsPage } from './pages/LocationsPage';
 import { LoginPage } from './pages/LoginPage';
+import { ProfilePage } from './pages/ProfilePage';
 import { PartiesPage } from './pages/PartiesPage';
 import { RewardsPage } from './pages/RewardsPage';
 import { VenuePage } from './pages/VenuePage';
@@ -31,6 +32,7 @@ export default function App() {
           <Route path="account/bookings/:id" element={<RequireAuth><BookingVisitPage /></RequireAuth>} />
           <Route path="account/bookings/:id/receipts/:documentNumber" element={<RequireAuth><ReceiptPage /></RequireAuth>} />
           <Route path="account/rewards" element={<RequireAuth next="/account/rewards"><RewardsPage /></RequireAuth>} />
+          <Route path="account/profile" element={<RequireAuth next="/account/profile"><ProfilePage /></RequireAuth>} />
         </Route>
       </Routes>
     </AuthProvider>

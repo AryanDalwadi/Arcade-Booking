@@ -27,7 +27,7 @@ function renderApp(path: string) {
 function mockGateway() {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
-    if (url.endsWith('/api/identity/auth/login')) {
+    if (url.endsWith('/api/identity/auth/staff-login')) {
       return jsonResponse({ success: true, data: { token: 'jwt-token', user: sessionUser } });
     }
     if (url.includes('/api/identity/menus/access')) {
@@ -46,14 +46,15 @@ describe('protected routing and sessions', () => {
 
   it('redirects an anonymous visitor to login', async () => {
     renderApp('/app/catalog');
-    expect(await screen.findByRole('heading', { name: 'Player sign in' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Staff sign in' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Register' })).not.toBeInTheDocument();
   });
 
   it('logs in, persists the session, and enters the protected layout', async () => {
     const user = userEvent.setup();
     renderApp('/login');
 
-    await user.type(screen.getByLabelText('Email'), sessionUser.email);
+    await user.type(screen.getByLabelText('Staff ID'), 'EMP-001');
     await user.type(screen.getByLabelText('Password'), 'password123');
     await user.click(screen.getByRole('button', { name: 'Enter arcade →' }));
 
@@ -69,7 +70,7 @@ describe('protected routing and sessions', () => {
     renderApp('/login');
 
     expect(await screen.findByRole('heading', { name: 'My arcade dashboard' })).toBeInTheDocument();
-    await waitFor(() => expect(screen.queryByRole('heading', { name: 'Player sign in' })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('heading', { name: 'Staff sign in' })).not.toBeInTheDocument());
   });
 
   it('blocks a customer from the admin portal and hides admin navigation', async () => {
@@ -145,7 +146,7 @@ describe('protected routing and sessions', () => {
     const admin = { ...sessionUser, roles: ['ADMIN'] };
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
-      if (url.endsWith('/api/identity/auth/login')) {
+      if (url.endsWith('/api/identity/auth/staff-login')) {
         return jsonResponse({ success: true, data: { token: 'admin-jwt', user: admin } });
       }
       if (url.includes('/api/identity/menus/access')) {
@@ -162,7 +163,7 @@ describe('protected routing and sessions', () => {
       </Provider>,
     );
 
-    await user.type(screen.getByLabelText('Email'), admin.email);
+    await user.type(screen.getByLabelText('Staff ID'), 'ADMIN');
     await user.type(screen.getByLabelText('Password'), 'password123');
     await user.click(screen.getByRole('button', { name: 'Enter arcade →' }));
 
@@ -242,15 +243,20 @@ describe('protected routing and sessions', () => {
     localStorage.setItem(AUTH_TOKEN_KEY, 'admin-token');
     localStorage.setItem(AUTH_USER_KEY, JSON.stringify(admin));
     const adminView = renderApp('/admin/bookings');
-    expect(await screen.findAllByText('Test Player (player@example.com)')).toHaveLength(2);
-    expect(screen.getByText('Other Player (other@example.com)')).toBeInTheDocument();
+    expect(await screen.findByText('Other Player')).toBeInTheDocument();
+    expect(screen.getAllByText('Test Player').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByRole('columnheader', { name: 'User name' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Mobile number' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Bill no' })).toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: 'Duration' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: 'Amount' })).not.toBeInTheDocument();
     adminView.unmount();
 
     localStorage.setItem(AUTH_TOKEN_KEY, 'customer-token');
     localStorage.setItem(AUTH_USER_KEY, JSON.stringify(player));
     renderApp('/app/bookings');
     expect(await screen.findByRole('heading', { name: 'My bookings' })).toBeInTheDocument();
-    expect(screen.queryByText('Other Player (other@example.com)')).not.toBeInTheDocument();
+    expect(screen.queryByText('Other Player')).not.toBeInTheDocument();
     expect(screen.getAllByText('Milestone 5 Racer').length).toBeGreaterThan(0);
     expect(screen.getByRole('button', { name: 'Pay now' })).toBeInTheDocument();
     expect(screen.getByText('Payment received')).toBeInTheDocument();
