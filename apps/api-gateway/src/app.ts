@@ -20,6 +20,7 @@ const services = [
   ['analytics', 'ANALYTICS_SERVICE_URL'],
   ['loyalty', 'LOYALTY_SERVICE_URL'],
   ['staff', 'STAFF_SERVICE_URL'],
+  ['ai', 'AI_SERVICE_URL'],
 ] as const;
 
 export function createApp(
@@ -153,8 +154,8 @@ export function createApp(
     app.use(prefix, createProxyMiddleware({
       target: config[configKey],
       changeOrigin: true,
-      proxyTimeout: 15_000,
-      timeout: 15_000,
+      proxyTimeout: name === 'ai' ? 70_000 : 15_000,
+      timeout: name === 'ai' ? 70_000 : 15_000,
       pathRewrite: (path) => {
         const servicePath = path.replace(new RegExp(`^${prefix}`), '') || '/';
         return `/v1${servicePath}`;

@@ -33,6 +33,10 @@ export function isPublicCatalogRead(method: string, path: string): boolean {
   return method === 'GET' && publicCatalogRead.test(path);
 }
 
+export function isPublicAiAccess(path: string): boolean {
+  return path === '/api/ai' || path.startsWith('/api/ai/');
+}
+
 export function verifyJwt(config: GatewayConfig) {
   const options: VerifyOptions = {};
   if (config.JWT_ISSUER) options.issuer = config.JWT_ISSUER;
@@ -50,7 +54,7 @@ export function verifyJwt(config: GatewayConfig) {
     }
     const [scheme, token] = request.headers.authorization?.split(' ') ?? [];
     if (scheme !== 'Bearer' || !token) {
-      if (isPublicCatalogRead(request.method, request.path) || isPublicPartyAccess(request.method, request.path) || isPublicInventoryRead(request.method, request.path)) {
+      if (isPublicCatalogRead(request.method, request.path) || isPublicPartyAccess(request.method, request.path) || isPublicInventoryRead(request.method, request.path) || isPublicAiAccess(request.path)) {
         next();
         return;
       }

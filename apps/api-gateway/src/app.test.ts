@@ -59,6 +59,39 @@ describe('API gateway', () => {
     expect(mine.status).toBe(401);
   });
 
+  it('lets guests use the AI chat routes and still verifies a supplied token', async () => {
+    const upstream = await serveUpstream((request, response) => {
+      response.setHeader('content-type', 'application/json');
+      response.end(JSON.stringify({
+        path: request.url,
+        subject: request.headers['x-auth-subject'] ?? null,
+        session: request.headers['x-ai-session'] ?? null,
+      }));
+    });
+    const secret = 'a-test-secret-with-32-characters';
+    const origin = await serve({ AI_SERVICE_URL: upstream, JWT_SECRET: secret });
+    const guest = await fetch(`${origin}/api/ai/suggestions`, { headers: { 'x-ai-session': 'guest-session-token' } });
+    expect(guest.status).toBe(200);
+    expect(await guest.json()).toEqual({ path: '/v1/suggestions', subject: null, session: 'guest-session-token' });
+
+    const invalid = await fetch(`${origin}/api/ai/chat`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer not-a-token' },
+    });
+    expect(invalid.status).toBe(401);
+
+    const token = jwt.sign({ sub: 'customer-1', roles: ['CUSTOMER'] }, secret);
+    const signedIn = await fetch(`${origin}/api/ai/conversations`, {
+      headers: { authorization: `Bearer ${token}`, 'x-ai-session': 'guest-session-token' },
+    });
+    expect(signedIn.status).toBe(200);
+    expect(await signedIn.json()).toEqual({
+      path: '/v1/conversations',
+      subject: 'customer-1',
+      session: 'guest-session-token',
+    });
+  });
+
   it('protects service routes', async () => {
     const origin = await serve();
     const response = await fetch(`${origin}/api/booking/bookings`);

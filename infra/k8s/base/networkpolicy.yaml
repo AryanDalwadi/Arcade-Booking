@@ -43,7 +43,7 @@ metadata:
 spec:
   podSelector:
     matchExpressions:
-      - { key: app, operator: In, values: [identity, catalog, booking, payment, analytics, staff] }
+      - { key: app, operator: In, values: [identity, catalog, booking, payment, analytics, staff, ai] }
   policyTypes: [Ingress]
   ingress:
     - from:
@@ -113,5 +113,37 @@ spec:
     - from:
         - podSelector:
             matchLabels: { app: staff }
+      ports:
+        - { protocol: TCP, port: http }
+---
+# AI support reads live catalog facts for customer answers.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-ai-to-catalog
+spec:
+  podSelector:
+    matchLabels: { app: catalog }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: { app: ai }
+      ports:
+        - { protocol: TCP, port: http }
+---
+# AI support reads public promotions for customer answers.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-ai-to-booking
+spec:
+  podSelector:
+    matchLabels: { app: booking }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: { app: ai }
       ports:
         - { protocol: TCP, port: http }

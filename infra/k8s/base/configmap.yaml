@@ -15,6 +15,11 @@ data:
   PAYMENT_SERVICE_URL: http://payment:4104
   ANALYTICS_SERVICE_URL: http://analytics:4107
   STAFF_SERVICE_URL: http://staff:4109
+  AI_SERVICE_URL: http://ai:4110
+  GEMINI_MODEL: gemini-3.5-flash-lite
+  GEMINI_FALLBACK_MODEL: gemini-3.1-flash-lite
+  GEMINI_TIMEOUT_MS: "55000"
+  GEMINI_MAX_OUTPUT_TOKENS: "1024"
   ANALYTICS_PROJECTION: memory
   ANALYTICS_VENUE_ID: arcade
   RATE_LIMIT_STORE: redis
