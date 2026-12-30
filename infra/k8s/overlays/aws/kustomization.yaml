@@ -32,5 +32,8 @@ images:
   - name: ghcr.io/OWNER/arcade-analytics
     newName: ACCOUNT.dkr.ecr.ap-south-1.amazonaws.com/arcade-dev-analytics
     newTag: replace-me-with-git-sha
+  - name: ghcr.io/OWNER/arcade-ai
+    newName: ACCOUNT.dkr.ecr.ap-south-1.amazonaws.com/arcade-dev-ai
+    newTag: replace-me-with-git-sha
 patches:
   - path: ingress-alb.yaml

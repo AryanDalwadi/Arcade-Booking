@@ -349,3 +349,39 @@ items:
     kind: Service
     metadata: { name: staff }
     spec: { selector: { app: staff }, ports: [{ name: http, port: 4109, targetPort: http }] }
+
+  - apiVersion: apps/v1
+    kind: Deployment
+    metadata: { name: ai, labels: { app: ai } }
+    spec:
+      replicas: 2
+      strategy: *rolling
+      selector: { matchLabels: { app: ai } }
+      template:
+        metadata: { labels: { app: ai } }
+        spec:
+          terminationGracePeriodSeconds: 20
+          automountServiceAccountToken: false
+          securityContext: { runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
+          volumes: *tmpVolumes
+          containers:
+            - name: ai
+              image: arcade/ai:placeholder
+              ports: [{ name: http, containerPort: 4110 }]
+              env:
+                - { name: PORT, value: "4110" }
+                - name: DATABASE_URL
+                  valueFrom: { secretKeyRef: { name: arcade-secrets, key: AI_DATABASE_URL } }
+                - name: GEMINI_API_KEY
+                  valueFrom: { secretKeyRef: { name: arcade-secrets, key: GEMINI_API_KEY } }
+              envFrom: *serviceEnv
+              volumeMounts: *tmpMount
+              startupProbe: *startup
+              readinessProbe: *ready
+              livenessProbe: *live
+              resources: *serviceResources
+              securityContext: *containerSecurity
+  - apiVersion: v1
+    kind: Service
+    metadata: { name: ai }
+    spec: { selector: { app: ai }, ports: [{ name: http, port: 4110, targetPort: http }] }

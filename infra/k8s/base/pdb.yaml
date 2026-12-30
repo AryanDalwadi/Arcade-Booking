@@ -47,3 +47,8 @@ apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata: { name: staff }
 spec: { minAvailable: 1, selector: { matchLabels: { app: staff } } }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: ai }
+spec: { minAvailable: 1, selector: { matchLabels: { app: ai } } }

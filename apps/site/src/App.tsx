@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from './auth';
+import { AIChatWidget } from './components/ai-chat/AIChatWidget';
 import { AccountPage } from './pages/AccountPage';
 import { BookingVisitPage } from './pages/BookingVisitPage';
 import { ReceiptPage } from './pages/ReceiptPage';
@@ -18,6 +19,7 @@ import { Shell } from './Shell';
 export default function App() {
   return (
     <AuthProvider>
+      <AIChatWidget />
       <Routes>
         <Route element={<Shell />}>
           <Route index element={<HomePage />} />

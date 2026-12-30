@@ -57,7 +57,8 @@ services:
         inventory:inventory_app:${INVENTORY_DB_PASSWORD:-inventory_local},
         analytics:analytics_app:${ANALYTICS_DB_PASSWORD:-analytics_local},
         loyalty:loyalty_app:${LOYALTY_DB_PASSWORD:-loyalty_local},
-        staff:staff_app:${STAFF_DB_PASSWORD:-staff_local}
+        staff:staff_app:${STAFF_DB_PASSWORD:-staff_local},
+        ai:ai_app:${AI_DB_PASSWORD:-ai_local}
     volumes:
       - postgres-data:/var/lib/postgresql/data
       - ./postgres/init:/docker-entrypoint-initdb.d:ro
@@ -213,6 +214,7 @@ services:
       ANALYTICS_SERVICE_URL: http://analytics:4107
       LOYALTY_SERVICE_URL: http://loyalty:4108
       STAFF_SERVICE_URL: http://staff:4109
+      AI_SERVICE_URL: http://ai:4110
       # Shared counters across gateway replicas. Redis outage fails open.
       RATE_LIMIT_STORE: redis
     ports: ["4000:8080"]
@@ -469,6 +471,67 @@ services:
         CLOUDINARY_CLOUD_NAME: "${CLOUDINARY_CLOUD_NAME:-}",
         CLOUDINARY_API_KEY: "${CLOUDINARY_API_KEY:-}",
         CLOUDINARY_API_SECRET: "${CLOUDINARY_API_SECRET:-}",
+      }
+
+  postgres-ai-init:
+    image: postgres:17-alpine
+    restart: "no"
+    networks: [data]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: ${POSTGRES_ADMIN_PASSWORD:-local_admin_only}
+      AI_DB_PASSWORD: ${AI_DB_PASSWORD:-ai_local}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        psql -h postgres -U postgres -d postgres -v ON_ERROR_STOP=1 <<SQL
+        SELECT format('CREATE ROLE ai_app LOGIN PASSWORD %L', '${AI_DB_PASSWORD:-ai_local}')
+        WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'ai_app') \\gexec
+        SELECT 'CREATE DATABASE ai OWNER ai_app'
+        WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'ai') \\gexec
+        GRANT ALL PRIVILEGES ON DATABASE ai TO ai_app;
+        SQL
+
+  ai:
+    <<: *node-service
+    build:
+      {
+        context: ..,
+        dockerfile: infra/docker/node.Dockerfile,
+        args:
+          {
+            WORKSPACE: "@arcade/ai-service",
+            SERVICE_PATH: services/ai,
+            GIT_SHA: "${GIT_SHA:-local}",
+          },
+      }
+    depends_on:
+      postgres:
+        condition: service_healthy
+      postgres-ai-init:
+        condition: service_completed_successfully
+      kafka-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      catalog:
+        condition: service_started
+      booking:
+        condition: service_started
+    environment:
+      {
+        <<: *service-environment,
+        PORT: "4110",
+        DATABASE_URL: "postgres://ai_app:${AI_DB_PASSWORD:-ai_local}@postgres:5432/ai",
+        CATALOG_SERVICE_URL: "http://catalog:4102",
+        BOOKING_SERVICE_URL: "http://booking:4103",
+        GEMINI_API_KEY: "${GEMINI_API_KEY:-}",
+        GEMINI_MODEL: "${GEMINI_MODEL:-gemini-3.5-flash-lite}",
+        GEMINI_FALLBACK_MODEL: "${GEMINI_FALLBACK_MODEL:-gemini-3.1-flash-lite}",
+        GEMINI_TIMEOUT_MS: "${GEMINI_TIMEOUT_MS:-55000}",
+        GEMINI_MAX_OUTPUT_TOKENS: "${GEMINI_MAX_OUTPUT_TOKENS:-1024}",
       }
 
 networks:

@@ -10,63 +10,6 @@ Arcade Booking Functionality Left to develop :
 8- Prompt 8 – Waitlist for fully booked slots
 9 - Prompt 9 – Multiple contact persons for party bookings
 
-
-
-Feature Planning: Basic GST and Tax Calculation – Arcade Booking Platform
-
-1. Role
-
-Act as a Senior Business Analyst, Product Manager and Solution Architect.
-
-I want to introduce basic GST calculation functionality into my existing Arcade Booking Platform for testing purposes.
-
-The objective is to understand how GST, CGST, SGST, IGST and payment gateway charges affect party and machine booking prices.
-
-This is a testing-level feature, not a complete Indian GST compliance implementation.
-
-2. First inspect the existing project
-
-Before preparing the plan, inspect:
-
-Existing party booking flow.
-
-Existing machine booking flow.
-
-Existing pricing calculation logic.
-
-Coupon and promotion engine.
-
-Loyalty redemption logic.
-
-Razorpay payment integration.
-
-Checkout and booking review pages.
-
-Existing invoice or receipt functionality.
-
-Admin panel configuration.
-
-Existing database tables and financial transaction records.
-
-Identify actual files, components, services and database tables.
-
-Do not assume that functionality is missing without checking the repository.
-
-3. Objective
-
-Introduce configurable tax calculations for:
-
-Party bookings.
-
-Machine bookings.
-
-Party add-ons.
-
-Machine add-ons, if applicable.
-
-Allow customers to see the price breakdown before making payment.
-
-
 2. Staff scheduling and management
 
 - Staff profiles.
@@ -89,6 +32,7 @@ Allow customers to see the price breakdown before making payment.
 Allow staff to create walk-in bookings and sell additional items such as food, beverages, game credits, and merchandise.
 
 Support payment reconciliation and shift-wise cash reports.
+
 
 5 Customer CRM
 - Customer profiles.
