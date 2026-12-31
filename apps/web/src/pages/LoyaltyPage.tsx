@@ -150,14 +150,14 @@ export function LoyaltyPage() {
   return (
     <>
       <PageTitle eyebrow="REWARDS" title="Loyalty" />
-      <p className="mb-5 max-w-3xl text-sm leading-6 text-muted">
+      <p className="mb-3 max-w-4xl text-sm leading-5 text-muted">
         Set how customers earn points, how they spend them, and look up one account by email.
       </p>
       {status === 'loading' && <ResourceMessage kind="loading">Loading loyalty…</ResourceMessage>}
       {status === 'failed' && <ResourceMessage kind="error">{error}</ResourceMessage>}
       {notice && <p className="mb-4 text-sm text-mint">{notice}</p>}
       {status === 'ready' && program && redeem && report && (
-        <div className="grid max-w-5xl gap-6">
+        <div className="grid gap-4">
           <div className="flex flex-wrap gap-2">
             {sections.map((item) => (
               <button
@@ -180,7 +180,7 @@ export function LoyaltyPage() {
                 <Metric label="Redeemed" value={report.redeemed} />
                 <Metric label="Expired" value={report.expired} />
               </section>
-              <section className="grid gap-3 rounded border border-line p-5 text-sm leading-6">
+              <section className="grid gap-3 rounded border border-line p-4 text-sm leading-6">
                 <h2 className="text-lg">How it works now</h2>
                 {earn && <p>Every ₹{rupees(earn.earnSpendCents)} spent earns {earn.earnPoints} points.</p>}
                 <p>{redeem.points} points take ₹{rupees(redeem.discountCents)} off the bill. A customer must use at least {redeem.minPoints} points, and the discount stops at {redeem.maxPercent}% of the bill.</p>
@@ -198,7 +198,7 @@ export function LoyaltyPage() {
 
           {section === 'rules' && (
             <div className="grid gap-6">
-              <form className="grid gap-4 rounded border border-line p-5" onSubmit={(event) => { event.preventDefault(); void saveProgram().catch((saveError: unknown) => setError(message(saveError))); }}>
+              <form className="grid gap-3 rounded border border-line p-4" onSubmit={(event) => { event.preventDefault(); void saveProgram().catch((saveError: unknown) => setError(message(saveError))); }}>
                 <div>
                   <h2 className="text-lg">When points are given</h2>
                   <p className="mt-1 text-sm text-muted">Choose when a confirmed booking adds points, and what spend counts.</p>
@@ -240,11 +240,15 @@ export function LoyaltyPage() {
                   <input type="checkbox" checked={program.allowNegativeAdjustments} disabled={!canEdit} onChange={(event) => setProgram({ ...program, allowNegativeAdjustments: event.target.checked })} />
                   Staff can reduce a balance below zero
                 </label>
-                {canEdit && <button className={toolbarPrimaryButtonClass()} type="submit">Save timing</button>}
+                {canEdit && (
+                  <div className="flex justify-end">
+                    <button className={toolbarPrimaryButtonClass()} type="submit">Save timing</button>
+                  </div>
+                )}
               </form>
 
               {earnRules.map((rule) => (
-                <form key={rule.id} className="grid gap-4 rounded border border-line p-5" onSubmit={(event) => { event.preventDefault(); void saveEarn(rule).catch((saveError: unknown) => setError(message(saveError))); }}>
+                <form key={rule.id} className="grid gap-3 rounded border border-line p-4" onSubmit={(event) => { event.preventDefault(); void saveEarn(rule).catch((saveError: unknown) => setError(message(saveError))); }}>
                   <div>
                     <h2 className="text-lg">Earning</h2>
                     <p className="mt-1 text-sm text-muted">Every ₹{rupees(rule.earnSpendCents)} spent earns {rule.earnPoints} points.</p>
@@ -257,11 +261,15 @@ export function LoyaltyPage() {
                       <input className={inputClass} type="number" min={1} value={rule.earnPoints} disabled={!canEdit} onChange={(event) => setEarnRules((current) => current.map((item) => item.id === rule.id ? { ...item, earnPoints: event.target.valueAsNumber } : item))} />
                     </label>
                   </div>
-                  {canEdit && <button className={toolbarPrimaryButtonClass()} type="submit">Save earning</button>}
+                  {canEdit && (
+                    <div className="flex justify-end">
+                      <button className={toolbarPrimaryButtonClass()} type="submit">Save earning</button>
+                    </div>
+                  )}
                 </form>
               ))}
 
-              <form className="grid gap-4 rounded border border-line p-5" onSubmit={(event) => { event.preventDefault(); void saveRedeem().catch((saveError: unknown) => setError(message(saveError))); }}>
+              <form className="grid gap-3 rounded border border-line p-4" onSubmit={(event) => { event.preventDefault(); void saveRedeem().catch((saveError: unknown) => setError(message(saveError))); }}>
                 <div>
                   <h2 className="text-lg">Redeeming</h2>
                   <p className="mt-1 text-sm text-muted">{redeem.points} points take ₹{rupees(redeem.discountCents)} off. The discount stops at {redeem.maxPercent}% of the bill.</p>
@@ -280,7 +288,11 @@ export function LoyaltyPage() {
                     <input className={inputClass} type="number" min={1} max={100} value={redeem.maxPercent} disabled={!canEdit} onChange={(event) => setRedeem({ ...redeem, maxPercent: event.target.valueAsNumber })} />
                   </label>
                 </div>
-                {canEdit && <button className={toolbarPrimaryButtonClass()} type="submit">Save redeeming</button>}
+                {canEdit && (
+                  <div className="flex justify-end">
+                    <button className={toolbarPrimaryButtonClass()} type="submit">Save redeeming</button>
+                  </div>
+                )}
               </form>
             </div>
           )}
@@ -292,7 +304,7 @@ export function LoyaltyPage() {
                 <p className="mt-1 text-sm text-muted">A customer moves up when their spend and confirmed bookings in the period both qualify. The reward rate is a multiplier: 1 is normal, 1.25 is 25% more points.</p>
               </div>
               {tiers.map((tier) => (
-                <form key={tier.id} className="grid gap-4 rounded border border-line p-5" onSubmit={(event) => { event.preventDefault(); void saveTier(tier).catch((saveError: unknown) => setError(message(saveError))); }}>
+                <form key={tier.id} className="grid gap-3 rounded border border-line p-4" onSubmit={(event) => { event.preventDefault(); void saveTier(tier).catch((saveError: unknown) => setError(message(saveError))); }}>
                   <div>
                     <p className="font-semibold">{tier.name}</p>
                     <p className="mt-1 text-sm text-muted">{tierSentence(tier)}</p>
@@ -309,7 +321,11 @@ export function LoyaltyPage() {
                     </label>
                   </div>
                   <p className="text-sm text-muted">{tier.benefits.join(' · ')}</p>
-                  {canEdit && <button className={toolbarPrimaryButtonClass()} type="submit">Save {tier.name}</button>}
+                  {canEdit && (
+                    <div className="flex justify-end">
+                      <button className={toolbarPrimaryButtonClass()} type="submit">Save {tier.name}</button>
+                    </div>
+                  )}
                 </form>
               ))}
               <section>
@@ -322,7 +338,7 @@ export function LoyaltyPage() {
           )}
 
           {section === 'customer' && (
-            <section className="grid gap-4 rounded border border-line p-5">
+            <section className="grid gap-3 rounded border border-line p-4">
               <div>
                 <h2 className="text-lg">Find a customer</h2>
                 <p className="mt-1 text-sm text-muted">Use the email they sign in with. The history below can be limited to a date range.</p>

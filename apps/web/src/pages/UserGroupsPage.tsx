@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import type { AppModule, UserGroup } from '@arcade/contracts';
+import type { AppModule, GroupModules, UserGroup } from '@arcade/contracts';
 import { api } from '../api';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { FilterBar, FilterTextInput } from '../components/FilterBar';
@@ -7,7 +7,9 @@ import { Modal } from '../components/Modal';
 import { TableFooter } from '../components/TableFooter';
 import {
   CheckboxField,
+  IconButton,
   PageTitle,
+  actionGroupClass,
   ResourceMessage,
   ActiveStatusCell,
   BooleanCell,
@@ -54,6 +56,7 @@ export function UserGroupsPage() {
   const [moduleGroup, setModuleGroup] = useState<UserGroup | null>(null);
   const [modules, setModules] = useState<AppModule[]>([]);
   const [selectedModules, setSelectedModules] = useState<string[]>([]);
+  const [defaultModuleId, setDefaultModuleId] = useState('');
 
   const [name, setName] = useState('');
   const [systemAdmin, setSystemAdmin] = useState(false);
@@ -127,10 +130,11 @@ export function UserGroupsPage() {
   async function openModules(group: UserGroup) {
     const [catalog, assigned] = await Promise.all([
       api<{ success: true; data: AppModule[] }>('/api/identity/modules'),
-      api<{ success: true; data: { moduleIds: string[] } }>(`/api/identity/user-groups/${group.id}/modules`),
+      api<{ success: true; data: GroupModules }>(`/api/identity/user-groups/${group.id}/modules`),
     ]);
     setModules(catalog.data);
     setSelectedModules(assigned.data.moduleIds);
+    setDefaultModuleId(assigned.data.defaultModuleId ?? assigned.data.moduleIds[0] ?? '');
     setModuleGroup(group);
   }
 
@@ -138,7 +142,7 @@ export function UserGroupsPage() {
     if (!moduleGroup) return;
     await api(`/api/identity/user-groups/${moduleGroup.id}/modules`, {
       method: 'PUT',
-      body: JSON.stringify({ moduleIds: selectedModules }),
+      body: JSON.stringify({ moduleIds: selectedModules, defaultModuleId: defaultModuleId || null }),
     });
     setSuccessMessage('Module assignment saved.');
     setModuleGroup(null);
@@ -215,11 +219,11 @@ export function UserGroupsPage() {
                 <tr key={group.id} className="hover:bg-white/2">
                   {showActions && (
                     <td className={cellClass}>
-                      <div className="flex flex-wrap gap-x-3 gap-y-1">
-                        {canEdit && <button type="button" className={textButtonClass} onClick={() => openEdit(group)}>Edit</button>}
-                        {canEdit && <button type="button" className={textButtonClass} onClick={() => void openModules(group)}>Modules</button>}
+                      <div className={actionGroupClass}>
+                        {canEdit && <IconButton label="Edit" icon="edit" onClick={() => openEdit(group)} />}
+                        {canEdit && <IconButton label="Modules" icon="modules" onClick={() => void openModules(group)} />}
                         {canDelete && !isSystemGroupName(group.name) && (
-                          <button type="button" className={textButtonClass} onClick={() => setDeleteTarget(group)}>Delete</button>
+                          <IconButton label="Delete" icon="delete" tone="danger" onClick={() => setDeleteTarget(group)} />
                         )}
                       </div>
                     </td>
@@ -262,7 +266,7 @@ export function UserGroupsPage() {
           </>
         )}
       >
-        <form id="user-group-form" className="grid gap-4" onSubmit={(event) => void saveGroup(event)}>
+        <form id="user-group-form" className="grid gap-3" onSubmit={(event) => void saveGroup(event)}>
           <label className={fieldClass}>
             Group Name *
             <input
@@ -299,15 +303,35 @@ export function UserGroupsPage() {
           </>
         )}
       >
-        <div className="grid gap-2">
-          {modules.map((module) => (
-            <CheckboxField
-              key={module.id}
-              label={module.label}
-              checked={selectedModules.includes(module.id)}
-              onChange={(checked) => setSelectedModules((current) => checked ? [...current, module.id] : current.filter((id) => id !== module.id))}
-            />
-          ))}
+        <div className="grid gap-4">
+          <label className={fieldClass}>
+            Default Module
+            <select
+              className={inputClass}
+              value={defaultModuleId}
+              onChange={(event) => setDefaultModuleId(event.target.value)}
+              disabled={selectedModules.length === 0}
+            >
+              <option value="">Select a default module</option>
+              {modules.filter((module) => selectedModules.includes(module.id)).map((module) => (
+                <option key={module.id} value={module.id}>{module.label}</option>
+              ))}
+            </select>
+          </label>
+          <div className="grid gap-2">
+            {modules.map((module) => (
+              <CheckboxField
+                key={module.id}
+                label={module.label}
+                checked={selectedModules.includes(module.id)}
+                onChange={(checked) => setSelectedModules((current) => {
+                  const next = checked ? [...current, module.id] : current.filter((id) => id !== module.id);
+                  if (!next.includes(defaultModuleId)) setDefaultModuleId(next[0] ?? '');
+                  return next;
+                })}
+              />
+            ))}
+          </div>
         </div>
       </Modal>
 

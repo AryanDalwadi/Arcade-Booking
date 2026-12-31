@@ -4,8 +4,10 @@ import { ConfirmDialog } from '../components/ConfirmDialog';
 import { Modal } from '../components/Modal';
 import { FormError, errorMessage, onSubmit } from '../components/PackageFields';
 import {
+  IconButton,
   PageTitle,
   ResourceMessage,
+  actionGroupClass,
   fieldClass,
   inputClass,
   primaryButtonClass,
@@ -109,7 +111,7 @@ export function PartyTypesPage() {
         title="Party types"
         action={canAdd ? <button type="button" className={toolbarPrimaryButtonClass('px-5')} onClick={openCreate}>+ New</button> : undefined}
       />
-      <p className="mb-5 max-w-3xl text-sm leading-6 text-muted">
+      <p className="mb-3 max-w-4xl text-sm leading-5 text-muted">
         Birthday, school trip, and work party are already in the list. Add another type, or update and delete any row. Venues can then offer the types you keep here.
       </p>
       {status === 'loading' && <ResourceMessage kind="loading">Loading party types…</ResourceMessage>}
@@ -130,9 +132,9 @@ export function PartyTypesPage() {
                 <tr key={type.id}>
                   {(canEdit || canDelete) && (
                     <td className={tdClass}>
-                      <div className="flex gap-3">
-                        {canEdit && <button type="button" className={textButtonClass} onClick={() => openEdit(type)}>Edit</button>}
-                        {canDelete && <button type="button" className={textButtonClass} onClick={() => setDeleteTarget(type)}>Delete</button>}
+                      <div className={actionGroupClass}>
+                        {canEdit && <IconButton label="Edit" icon="edit" onClick={() => openEdit(type)} />}
+                        {canDelete && <IconButton label="Delete" icon="delete" tone="danger" onClick={() => setDeleteTarget(type)} />}
                       </div>
                     </td>
                   )}
@@ -159,14 +161,10 @@ export function PartyTypesPage() {
           </>
         )}
       >
-        <form id="party-type-form" className="grid gap-4" onSubmit={onSubmit(save)}>
+        <form id="party-type-form" className="grid gap-3 sm:grid-cols-2" onSubmit={onSubmit(save)}>
           <label className={fieldClass}>
             Title *
             <input className={inputClass} value={title} onChange={(event) => setTitle(event.target.value)} required />
-          </label>
-          <label className={fieldClass}>
-            Description
-            <textarea className={inputClass} rows={4} value={description} onChange={(event) => setDescription(event.target.value)} />
           </label>
           <label className={fieldClass}>
             Status
@@ -175,7 +173,11 @@ export function PartyTypesPage() {
               <option value="no">Hidden</option>
             </Select>
           </label>
-          <FormError message={formError} />
+          <label className={`${fieldClass} sm:col-span-2`}>
+            Description
+            <textarea className={inputClass} rows={2} value={description} onChange={(event) => setDescription(event.target.value)} />
+          </label>
+          <div className="sm:col-span-2"><FormError message={formError} /></div>
         </form>
       </Modal>
       <ConfirmDialog

@@ -5,8 +5,10 @@ import { FilterBar, FilterSelect, FilterTextInput } from '../components/FilterBa
 import { Modal } from '../components/Modal';
 import { TableFooter } from '../components/TableFooter';
 import {
+  IconButton,
   MachineCard,
   PageTitle,
+  actionGroupClass,
   ResourceMessage,
   errorClass,
   fieldClass,
@@ -203,10 +205,8 @@ function ManageCatalog() {
       />
 
       <FilterBar>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <FilterTextInput label="Name" value={nameFilter} onChange={(value) => { setNameFilter(value); setPage(1); }} placeholder="Filter name…" />
-          <FilterSelect label="Status" value={statusFilter} onChange={(value) => { setStatusFilter(value); setPage(1); }} options={statusOptions} />
-        </div>
+        <FilterTextInput label="Name" value={nameFilter} onChange={(value) => { setNameFilter(value); setPage(1); }} placeholder="Filter name…" wide />
+        <FilterSelect label="Status" value={statusFilter} onChange={(value) => { setStatusFilter(value); setPage(1); }} options={statusOptions} />
       </FilterBar>
 
       {successMessage && (
@@ -252,9 +252,9 @@ function ManageCatalog() {
                 <tr key={machine.id} className="hover:bg-white/2">
                   {showActions && (
                     <td className={cellClass}>
-                      <div className="flex flex-wrap gap-x-3 gap-y-1">
-                        {canEdit && <button type="button" className={textButtonClass} onClick={() => openEdit(machine)}>Edit</button>}
-                        {canDelete && <button type="button" className={textButtonClass} onClick={() => setDeleteTarget(machine)}>Delete</button>}
+                      <div className={actionGroupClass}>
+                        {canEdit && <IconButton label="Edit" icon="edit" onClick={() => openEdit(machine)} />}
+                        {canDelete && <IconButton label="Delete" icon="delete" tone="danger" onClick={() => setDeleteTarget(machine)} />}
                       </div>
                     </td>
                   )}
@@ -282,6 +282,7 @@ function ManageCatalog() {
 
       <Modal
         open={dialogMode !== 'closed'}
+        wide
         title={dialogMode === 'create' ? 'New machine' : 'Edit machine'}
         subtitle={dialogMode === 'edit' ? selected?.name : undefined}
         onClose={closeDialog}
@@ -294,8 +295,8 @@ function ManageCatalog() {
           </>
         )}
       >
-        <form id="machine-form" className="grid gap-4" onSubmit={(event) => void saveMachine(event)}>
-          <label className={fieldClass}>
+        <form id="machine-form" className="grid gap-3 sm:grid-cols-2" onSubmit={(event) => void saveMachine(event)}>
+          <label className={`${fieldClass} sm:col-span-2`}>
             Machine name *
             <input className={inputClass} value={name} onChange={(event) => setName(event.target.value)} required />
           </label>
@@ -329,7 +330,7 @@ function ManageCatalog() {
               required
             />
           </label>
-          {mutationError && <div className={errorClass} role="alert">{mutationError}</div>}
+          {mutationError && <div className={`${errorClass} sm:col-span-2`} role="alert">{mutationError}</div>}
         </form>
       </Modal>
 

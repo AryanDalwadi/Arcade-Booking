@@ -73,18 +73,18 @@ export function TaxSettingsPage() {
   return (
     <>
       <PageTitle eyebrow="TEST MODE" title="Tax settings" />
-      <p className="mb-5 max-w-3xl text-sm leading-6 text-muted">
+      <p className="mb-3 max-w-5xl text-sm leading-5 text-muted">
         Test tax stays off until it is turned on. Discounts and reward points come off first. Exclusive mode adds tax on top of that price. Inclusive mode treats the current price as already including tax. The customer address is not used. Receipts stay customer bills.
       </p>
       {status === 'loading' && <ResourceMessage kind="loading">Loading tax settings…</ResourceMessage>}
       {status === 'failed' && <ResourceMessage kind="error">{error}</ResourceMessage>}
       {status === 'ready' && (
-        <form className="grid max-w-3xl gap-4" onSubmit={onSubmit(save)}>
+        <form className="grid gap-3 rounded-lg border border-line bg-panel p-4" onSubmit={onSubmit(save)}>
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" checked={settings.enabled} onChange={(event) => setSettings({ ...settings, enabled: event.target.checked })} />
             <span>Turn test tax on</span>
           </label>
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <PercentField label="GST (percent)" value={settings.gstRateBps} onChange={(gstRateBps) => setSettings({ ...settings, gstRateBps })} />
             <PercentField label="CGST (percent)" value={settings.cgstRateBps} onChange={(cgstRateBps) => setSettings({ ...settings, cgstRateBps })} />
             <PercentField label="SGST (percent)" value={settings.sgstRateBps} onChange={(sgstRateBps) => setSettings({ ...settings, sgstRateBps })} />
@@ -115,9 +115,11 @@ export function TaxSettingsPage() {
           <FormError message={error} />
           {saved && <p className="m-0 text-sm text-mint">Tax settings saved.</p>}
           {canEdit && (
-            <button type="submit" className={toolbarPrimaryButtonClass('px-5')} disabled={saving}>
-              {saving ? 'Saving…' : 'Save tax settings'}
-            </button>
+            <div className="flex justify-end">
+              <button type="submit" className={toolbarPrimaryButtonClass('px-5')} disabled={saving}>
+                {saving ? 'Saving…' : 'Save tax settings'}
+              </button>
+            </div>
           )}
         </form>
       )}

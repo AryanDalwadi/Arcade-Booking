@@ -4,8 +4,10 @@ import { ConfirmDialog } from '../components/ConfirmDialog';
 import { Modal } from '../components/Modal';
 import { FormError, PackageFields, draftFromPackage, errorMessage, onSubmit, payloadFromDraft, type PackageDraft } from '../components/PackageFields';
 import {
+  IconButton,
   PageTitle,
   ResourceMessage,
+  actionGroupClass,
   fieldClass,
   noteClass,
   panelClass,
@@ -126,7 +128,7 @@ export function PackageDefaultsPage() {
         title="Packages"
         action={canAdd ? <button type="button" className={toolbarPrimaryButtonClass('px-5')} onClick={openCreate}>+ New</button> : undefined}
       />
-      <p className="mb-5 max-w-3xl text-sm leading-6 text-muted">
+      <p className="mb-3 max-w-4xl text-sm leading-5 text-muted">
         Lite, Classic, and Premium stay as the default cards. A package you add appears in the list under the cards and in the venue dropdown.
       </p>
       {status === 'loading' && <ResourceMessage kind="loading">Loading packages…</ResourceMessage>}
@@ -146,7 +148,7 @@ export function PackageDefaultsPage() {
                     {template.minGuests}–{template.maxGuests} guests · {template.durationMinutes} minutes · {template.active ? 'Active' : 'Hidden'}
                   </p>
                   <p className={`${noteClass} mt-2`}>{inclusionNames(template.inclusionIds, inclusions)}</p>
-                  {canEdit && <button type="button" className={`${textButtonClass} mt-4`} onClick={() => openEdit(template)}>Edit</button>}
+                  {canEdit && <div className="mt-3"><IconButton label="Edit" icon="edit" onClick={() => openEdit(template)} /></div>}
                 </article>
               );
             })}
@@ -173,9 +175,9 @@ export function PackageDefaultsPage() {
                   <tr key={template.code}>
                     {(canEdit || canDelete) && (
                       <td className={tdClass}>
-                        <div className="flex gap-3">
-                          {canEdit && <button type="button" className={textButtonClass} onClick={() => openEdit(template)}>Edit</button>}
-                          {canDelete && <button type="button" className={textButtonClass} onClick={() => setDeleteTarget(template)}>Delete</button>}
+                        <div className={actionGroupClass}>
+                          {canEdit && <IconButton label="Edit" icon="edit" onClick={() => openEdit(template)} />}
+                          {canDelete && <IconButton label="Delete" icon="delete" tone="danger" onClick={() => setDeleteTarget(template)} />}
                         </div>
                       </td>
                     )}
@@ -207,7 +209,7 @@ export function PackageDefaultsPage() {
           </>
         )}
       >
-        <form id="template-form" className="grid gap-4" onSubmit={onSubmit(save)}>
+        <form id="template-form" className="grid gap-3" onSubmit={onSubmit(save)}>
           <label className={fieldClass}>
             Name *
             <input className={inputClass} value={name} onChange={(event) => setName(event.target.value)} required />

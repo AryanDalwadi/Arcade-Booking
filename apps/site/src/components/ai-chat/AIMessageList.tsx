@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
-import type { AiMessage } from '@arcade/contracts';
+import type { AiBookingDraft, AiChatCard, AiMessage } from '@arcade/contracts';
+import { AIChatCards } from './AIChatCards';
 import { AIMessageBubble } from './AIMessageBubble';
 import { AISuggestions } from './AISuggestions';
 import { AITypingIndicator } from './AITypingIndicator';
@@ -9,15 +10,29 @@ export function AIMessageList({
   suggestions,
   showSuggestions,
   pending,
+  cards,
+  bookingDraft,
   onPick,
   onRate,
+  onChooseVenue,
+  onChoosePackage,
+  onChooseSlot,
+  onEdit,
+  onContinue,
 }: {
   messages: AiMessage[];
   suggestions: string[];
   showSuggestions: boolean;
   pending: boolean;
+  cards: AiChatCard[];
+  bookingDraft: AiBookingDraft;
   onPick: (question: string) => void;
   onRate: (messageId: string, rating: 'HELPFUL' | 'NOT_HELPFUL') => void;
+  onChooseVenue: (venueId: string, name: string) => void;
+  onChoosePackage: (packageCode: string, name: string) => void;
+  onChooseSlot: (clock: string) => void;
+  onEdit: () => void;
+  onContinue: () => void;
 }) {
   const listRef = useRef<HTMLDivElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
@@ -47,6 +62,18 @@ export function AIMessageList({
         <AISuggestions questions={suggestions} disabled={pending} onPick={onPick} />
       )}
       {pending && <AITypingIndicator />}
+      {!pending && (
+        <AIChatCards
+          cards={cards}
+          draft={bookingDraft}
+          pending={pending}
+          onChooseVenue={onChooseVenue}
+          onChoosePackage={onChoosePackage}
+          onChooseSlot={onChooseSlot}
+          onEdit={onEdit}
+          onContinue={onContinue}
+        />
+      )}
       <div ref={endRef} />
     </div>
   );

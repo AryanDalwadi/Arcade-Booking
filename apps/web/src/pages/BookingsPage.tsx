@@ -5,8 +5,10 @@ import { FilterBar, FilterSelect, FilterTextInput } from '../components/FilterBa
 import { Modal } from '../components/Modal';
 import { TableFooter } from '../components/TableFooter';
 import {
+  IconButton,
   PageTitle,
   ResourceMessage,
+  actionGroupClass,
   errorClass,
   fieldClass,
   inputClass,
@@ -451,24 +453,22 @@ export function BookingsPage({ portal }: { portal: 'customer' | 'admin' }) {
       />
 
       <FilterBar>
-        <div className={`grid gap-4 ${portal === 'admin' ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}>
-          {portal === 'admin' && (
-            <FilterTextInput label="User" value={playerFilter} onChange={(value) => { setPlayerFilter(value); setPage(1); }} placeholder="Filter name or mobile…" />
-          )}
-          <FilterTextInput label="Package / machine" value={machineFilter} onChange={(value) => { setMachineFilter(value); setPage(1); }} placeholder="Filter package or machine…" />
-          <FilterSelect label="Status" value={statusFilter} onChange={(value) => { setStatusFilter(value); setPage(1); }} options={statusOptions} />
-          {portal === 'admin' && (
-            <>
-              <FilterTextInput label="Add-on" value={addonFilter} onChange={(value) => { setAddonFilter(value); setPage(1); }} placeholder="Filter add-on…" />
-              <label className="grid gap-1 text-xs text-mist">From
-                <input className="rounded-xl border border-line bg-void px-3 py-2 text-sm text-ink" type="date" value={fromDate} onChange={(event) => { setFromDate(event.target.value); setPage(1); }} />
-              </label>
-              <label className="grid gap-1 text-xs text-mist">To
-                <input className="rounded-xl border border-line bg-void px-3 py-2 text-sm text-ink" type="date" value={toDate} onChange={(event) => { setToDate(event.target.value); setPage(1); }} />
-              </label>
-            </>
-          )}
-        </div>
+        {portal === 'admin' && (
+          <FilterTextInput label="User" value={playerFilter} onChange={(value) => { setPlayerFilter(value); setPage(1); }} placeholder="Filter name or mobile…" wide />
+        )}
+        <FilterTextInput label="Package / machine" value={machineFilter} onChange={(value) => { setMachineFilter(value); setPage(1); }} placeholder="Filter package or machine…" wide />
+        <FilterSelect label="Status" value={statusFilter} onChange={(value) => { setStatusFilter(value); setPage(1); }} options={statusOptions} />
+        {portal === 'admin' && (
+          <>
+            <FilterTextInput label="Add-on" value={addonFilter} onChange={(value) => { setAddonFilter(value); setPage(1); }} placeholder="Filter add-on…" />
+            <label className="grid w-[11.5rem] gap-1 text-xs text-mist">From
+              <input className={inputClass} type="date" value={fromDate} onChange={(event) => { setFromDate(event.target.value); setPage(1); }} />
+            </label>
+            <label className="grid w-[11.5rem] gap-1 text-xs text-mist">To
+              <input className={inputClass} type="date" value={toDate} onChange={(event) => { setToDate(event.target.value); setPage(1); }} />
+            </label>
+          </>
+        )}
       </FilterBar>
 
       {successMessage && (
@@ -506,9 +506,9 @@ export function BookingsPage({ portal }: { portal: 'customer' | 'admin' }) {
                 </p>
               </div>
               {canDelete && (
-                <div className="flex gap-3">
-                  <button type="button" className={textButtonClass} disabled={decidingId === booking.id} onClick={() => void openDecision(booking, 'APPROVE')}>Approve</button>
-                  <button type="button" className={textButtonClass} disabled={decidingId === booking.id} onClick={() => void openDecision(booking, 'REJECT')}>Reject</button>
+                <div className={actionGroupClass}>
+                  <IconButton label="Approve" icon="approve" disabled={decidingId === booking.id} onClick={() => void openDecision(booking, 'APPROVE')} />
+                  <IconButton label="Reject" icon="reject" tone="danger" disabled={decidingId === booking.id} onClick={() => void openDecision(booking, 'REJECT')} />
                 </div>
               )}
             </article>
@@ -543,19 +543,19 @@ export function BookingsPage({ portal }: { portal: 'customer' | 'admin' }) {
                 return (
                   <tr key={booking.id} className="hover:bg-white/2">
                     <td className={cellClass}>
-                      <div className="flex flex-wrap gap-x-3 gap-y-1">
-                        <button type="button" className={textButtonClass} onClick={() => setDetail(booking)}>Details</button>
+                      <div className={actionGroupClass}>
+                        <IconButton label="Details" icon="details" onClick={() => setDetail(booking)} />
                         {portal === 'admin' && booking.cancellationStatus === 'REQUESTED' && canDelete && (
                           <>
-                            <button type="button" className={textButtonClass} disabled={decidingId === booking.id} onClick={() => void openDecision(booking, 'APPROVE')}>Approve</button>
-                            <button type="button" className={textButtonClass} disabled={decidingId === booking.id} onClick={() => void openDecision(booking, 'REJECT')}>Reject</button>
+                            <IconButton label="Approve" icon="approve" disabled={decidingId === booking.id} onClick={() => void openDecision(booking, 'APPROVE')} />
+                            <IconButton label="Reject" icon="reject" tone="danger" disabled={decidingId === booking.id} onClick={() => void openDecision(booking, 'REJECT')} />
                           </>
                         )}
                         {canPolicyCancel(booking, portal === 'admin', cancelCutoff) && canDelete && (
-                          <button type="button" className={textButtonClass} onClick={() => openCancel(booking)}>Cancel</button>
+                          <IconButton label="Cancel" icon="cancel" tone="danger" onClick={() => openCancel(booking)} />
                         )}
-                        {editable && <button type="button" className={textButtonClass} onClick={() => openEdit(booking)}>Edit</button>}
-                        {removable && <button type="button" className={textButtonClass} onClick={() => setDeleteTarget(booking)}>Delete</button>}
+                        {editable && <IconButton label="Edit" icon="edit" onClick={() => openEdit(booking)} />}
+                        {removable && <IconButton label="Delete" icon="delete" tone="danger" onClick={() => setDeleteTarget(booking)} />}
                       </div>
                     </td>
                     {portal === 'admin' && <td className={cellClass}>{userName(booking.userId, users)}</td>}
@@ -624,6 +624,7 @@ export function BookingsPage({ portal }: { portal: 'customer' | 'admin' }) {
 
       <Modal
         open={dialogMode !== 'closed'}
+        wide
         title={dialogMode === 'create' ? 'New booking' : 'Edit booking'}
         subtitle={dialogMode === 'edit' ? selected?.id : undefined}
         onClose={closeDialog}
@@ -636,9 +637,9 @@ export function BookingsPage({ portal }: { portal: 'customer' | 'admin' }) {
           </>
         )}
       >
-        <form id="booking-form" className="grid gap-4" onSubmit={(event) => void saveBooking(event)}>
+        <form id="booking-form" className="grid gap-3 sm:grid-cols-2" onSubmit={(event) => void saveBooking(event)}>
           {portal === 'admin' && dialogMode === 'create' && (
-            <label className={fieldClass}>
+            <label className={`${fieldClass} sm:col-span-2`}>
               Player *
               <Select value={customerId} onChange={(event) => setCustomerId(event.target.value)} required>
                 <option value="">Select a player</option>
@@ -648,7 +649,7 @@ export function BookingsPage({ portal }: { portal: 'customer' | 'admin' }) {
               </Select>
             </label>
           )}
-          <label className={fieldClass}>
+          <label className={`${fieldClass} sm:col-span-2`}>
             Arcade machine *
             <Select value={machineId} onChange={(event) => setMachineId(event.target.value)} required>
               <option value="">Select a machine</option>
@@ -659,9 +660,9 @@ export function BookingsPage({ portal }: { portal: 'customer' | 'admin' }) {
               ))}
             </Select>
           </label>
-          {machinesStatus === 'loading' && <ResourceMessage kind="loading">Loading available machines…</ResourceMessage>}
+          {machinesStatus === 'loading' && <div className="sm:col-span-2"><ResourceMessage kind="loading">Loading available machines…</ResourceMessage></div>}
           {machinesStatus === 'succeeded' && availableMachines.length === 0 && dialogMode === 'create' && (
-            <ResourceMessage kind="empty">No active machines are available.</ResourceMessage>
+            <div className="sm:col-span-2"><ResourceMessage kind="empty">No active machines are available.</ResourceMessage></div>
           )}
           <label className={fieldClass}>
             Start time *
@@ -671,9 +672,9 @@ export function BookingsPage({ portal }: { portal: 'customer' | 'admin' }) {
             Duration in minutes *
             <input className={inputClass} type="number" min={15} max={480} step={15} value={durationMinutes} onChange={(event) => setDurationMinutes(event.target.valueAsNumber)} required />
           </label>
-          <p className={noteClass}>The final amount is calculated from Catalog pricing. A higher price is saved only after you confirm it. A confirmed booking is cancelled instead of removed.</p>
-          {acceptHigherPrice && <p className="text-sm text-amber-200">This change costs more. Save the higher price only if the customer agrees.</p>}
-          {mutationError && <div className={errorClass} role="alert">{mutationError}</div>}
+          <p className={`${noteClass} sm:col-span-2`}>The final amount is calculated from Catalog pricing. A higher price is saved only after you confirm it. A confirmed booking is cancelled instead of removed.</p>
+          {acceptHigherPrice && <p className="text-sm text-amber-200 sm:col-span-2">This change costs more. Save the higher price only if the customer agrees.</p>}
+          {mutationError && <div className={`${errorClass} sm:col-span-2`} role="alert">{mutationError}</div>}
         </form>
       </Modal>
 

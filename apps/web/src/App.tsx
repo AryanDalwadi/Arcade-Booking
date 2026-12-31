@@ -13,6 +13,8 @@ import { DashboardPage } from './pages/DashboardPage';
 import { AnalyticsPage } from './pages/AnalyticsPage';
 import { CouponsPage } from './pages/CouponsPage';
 import { LoyaltyPage } from './pages/LoyaltyPage';
+import { ModuleAssignmentPage } from './pages/ModuleAssignmentPage';
+import { ModuleMasterPage } from './pages/ModuleMasterPage';
 import { ModulesPage } from './pages/ModulesPage';
 import { StaffPages } from './pages/StaffPages';
 import { ForbiddenPage } from './pages/ForbiddenPage';
@@ -55,6 +57,8 @@ export default function App() {
       <Route path="/admin" element={<PortalLayout portal="admin" />}>
         <Route index element={<Navigate to="modules" replace />} />
         <Route path="modules" element={<ModulesPage />} />
+        <Route path="module-master" element={<ModuleMasterPage />} />
+        <Route path="module-assignment" element={<ModuleAssignmentPage />} />
         <Route path="dashboard" element={<DashboardPage portal="admin" />} />
         <Route path="staff" element={<StaffPages view="dashboard" />} />
         <Route path="staff/directory" element={<StaffPages view="directory" />} />

@@ -65,7 +65,7 @@ export function AuthPage() {
           />
         </label>
         {error && <div className={errorClass} role="alert">{error}</div>}
-        <button className={primaryButtonClass()} disabled={status === 'loading'}>
+        <button className={primaryButtonClass('w-full')} disabled={status === 'loading'}>
           {status === 'loading' ? 'Connecting…' : 'Enter arcade →'}
         </button>
         <small className="m-0 text-xs text-muted">API gateway: {gatewayUrl}</small>

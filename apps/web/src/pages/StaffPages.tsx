@@ -6,8 +6,10 @@ import { FilterBar, FilterSelect, FilterTextInput } from '../components/FilterBa
 import { Modal } from '../components/Modal';
 import { TableFooter } from '../components/TableFooter';
 import {
+  IconButton,
   PageTitle,
   ResourceMessage,
+  actionGroupClass,
   CheckboxField,
   fieldClass,
   inputClass,
@@ -159,11 +161,9 @@ function StaffDirectory() {
       {error && <ResourceMessage kind="error">{error}</ResourceMessage>}
       {!error && (
         <FilterBar>
-          <div className="grid gap-4 sm:grid-cols-3">
-            <FilterTextInput label="Name" value={nameFilter} onChange={setNameFilter} placeholder="Filter name or employee ID…" />
-            <FilterSelect label="Designation" value={designationFilter} onChange={setDesignationFilter} options={[{ value: 'ALL', label: 'All designations' }, ...designations.map((item) => ({ value: item, label: item }))]} />
-            <FilterSelect label="Status" value={statusFilter} onChange={setStatusFilter} options={[{ value: 'ALL', label: 'All statuses' }, { value: 'ACTIVE', label: 'Active' }, { value: 'INACTIVE', label: 'Inactive' }]} />
-          </div>
+          <FilterTextInput label="Name" value={nameFilter} onChange={setNameFilter} placeholder="Filter name or employee ID…" wide />
+          <FilterSelect label="Designation" value={designationFilter} onChange={setDesignationFilter} options={[{ value: 'ALL', label: 'All designations' }, ...designations.map((item) => ({ value: item, label: item }))]} />
+          <FilterSelect label="Status" value={statusFilter} onChange={setStatusFilter} options={[{ value: 'ALL', label: 'All statuses' }, { value: 'ACTIVE', label: 'Active' }, { value: 'INACTIVE', label: 'Inactive' }]} />
         </FilterBar>
       )}
       {!error && filtered.length === 0 && <ResourceMessage kind="empty">No staff found.</ResourceMessage>}
@@ -180,7 +180,9 @@ function StaffDirectory() {
               </div>
             </div>
             {canEdit && (
-              <button type="button" className={`${secondaryButtonClass()} mt-4 w-full`} onClick={() => { setSelected(row); setDialog('edit'); }}>Edit</button>
+              <div className="mt-3 flex justify-end">
+                <IconButton label="Edit" icon="edit" onClick={() => { setSelected(row); setDialog('edit'); }} />
+              </div>
             )}
           </article>
         ))}
@@ -284,8 +286,8 @@ function StaffFormDialog({
         </>
       )}
     >
-      <form id="staff-form" className="grid gap-4" onSubmit={(event) => void save(event)}>
-        <PhotoField preview={preview} required={mode === 'create'} onPreview={setPreview} />
+      <form id="staff-form" className="grid gap-3 sm:grid-cols-2" onSubmit={(event) => void save(event)}>
+        <div className="sm:col-span-2"><PhotoField preview={preview} required={mode === 'create'} onPreview={setPreview} /></div>
         <label className={fieldClass}>Name<input className={inputClass} name="displayName" defaultValue={profile?.displayName} required /></label>
         {mode === 'create' && <label className={fieldClass}>Email<input className={inputClass} name="email" type="email" required /></label>}
         {mode === 'create' && <label className={fieldClass}>Password<input className={inputClass} name="password" type="password" required minLength={8} /></label>}
@@ -300,7 +302,7 @@ function StaffFormDialog({
             <select className={inputClass} name="primaryVenueId"><option value="">Select venue</option>{venues.map((venue) => <option key={venue.id} value={venue.id}>{venue.name}</option>)}</select>
           </label>
         )}
-        {error && <ResourceMessage kind="error">{error}</ResourceMessage>}
+        {error && <div className="sm:col-span-2"><ResourceMessage kind="error">{error}</ResourceMessage></div>}
       </form>
     </Modal>
   );
@@ -416,10 +418,8 @@ function StaffAssignments() {
       <PageTitle eyebrow="STAFF" title="Venue assignments" action={<button type="button" className={toolbarPrimaryButtonClass('px-5')} onClick={() => setOpen(true)}>+ Assign</button>} />
       {error && <ResourceMessage kind="error">{error}</ResourceMessage>}
       <FilterBar>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <FilterTextInput label="Staff" value={staffFilter} onChange={(value) => { setStaffFilter(value); setPage(1); }} placeholder="Filter employee…" />
-          <FilterSelect label="Venue" value={venueFilter} onChange={(value) => { setVenueFilter(value); setPage(1); }} options={[{ value: 'ALL', label: 'All venues' }, ...venues.map((venue) => ({ value: venue.id, label: venue.name }))]} />
-        </div>
+        <FilterTextInput label="Staff" value={staffFilter} onChange={(value) => { setStaffFilter(value); setPage(1); }} placeholder="Filter employee…" wide />
+        <FilterSelect label="Venue" value={venueFilter} onChange={(value) => { setVenueFilter(value); setPage(1); }} options={[{ value: 'ALL', label: 'All venues' }, ...venues.map((venue) => ({ value: venue.id, label: venue.name }))]} wide />
       </FilterBar>
       <section className={tableWrapClass}>
         <table className={tableClass}>
@@ -438,9 +438,9 @@ function StaffAssignments() {
         </table>
         <TableFooter dense={dense} onDenseChange={setDense} pageSize={pageSize} onPageSizeChange={(size) => { setPageSize(size); setPage(1); }} totalRecords={filtered.length} currentPage={paged.page} totalPages={paged.pages} onPageChange={setPage} />
       </section>
-      <Modal open={open} title="Assign venues" onClose={() => setOpen(false)} footer={<><button type="button" className={secondaryButtonClass()} onClick={() => setOpen(false)}>Cancel</button><button type="submit" form="assignment-form" className={primaryButtonClass('w-auto')}>Save</button></>}>
-        <form id="assignment-form" className="grid gap-4" onSubmit={(event) => void save(event)}>
-          <label className={fieldClass}>Staff<select className={inputClass} name="staffId">{profiles.map((row) => <option key={row.id} value={row.id}>{row.employeeCode} {row.displayName}</option>)}</select></label>
+      <Modal wide open={open} title="Assign venues" onClose={() => setOpen(false)} footer={<><button type="button" className={secondaryButtonClass()} onClick={() => setOpen(false)}>Cancel</button><button type="submit" form="assignment-form" className={primaryButtonClass('w-auto')}>Save</button></>}>
+        <form id="assignment-form" className="grid gap-3 sm:grid-cols-2" onSubmit={(event) => void save(event)}>
+          <label className={`${fieldClass} sm:col-span-2`}>Staff<select className={inputClass} name="staffId">{profiles.map((row) => <option key={row.id} value={row.id}>{row.employeeCode} {row.displayName}</option>)}</select></label>
           <label className={fieldClass}>Primary venue<select className={inputClass} name="primaryVenueId">{venues.map((venue) => <option key={venue.id} value={venue.id}>{venue.name}</option>)}</select></label>
           <label className={fieldClass}>Secondary venue<select className={inputClass} name="secondaryVenueId"><option value="">None</option>{venues.map((venue) => <option key={venue.id} value={venue.id}>{venue.name}</option>)}</select></label>
         </form>
@@ -707,16 +707,16 @@ function StaffShifts() {
               group.start,
               group.end,
               manager ? (
-                <span key={group.key} className="flex gap-2">
+                <span key={group.key} className={actionGroupClass}>
                   {group.days.length === 1 ? (
                     <>
-                      <button type="button" className={textButtonClass} onClick={() => openEditDialog(group.days[0])}>Edit</button>
-                      <button type="button" className={textButtonClass} onClick={() => void api(`/api/staff/shifts/${group.days[0].id}/cancel`, { method: 'POST' }).then(load).catch((err: Error) => setError(err.message))}>Cancel</button>
+                      <IconButton label="Edit" icon="edit" onClick={() => openEditDialog(group.days[0])} />
+                      <IconButton label="Cancel" icon="cancel" tone="danger" onClick={() => void api(`/api/staff/shifts/${group.days[0].id}/cancel`, { method: 'POST' }).then(load).catch((err: Error) => setError(err.message))} />
                     </>
                   ) : (
                     <>
-                      <button type="button" className={textButtonClass} onClick={() => openEditWeekDialog(group)}>Edit</button>
-                      <button type="button" className={textButtonClass} onClick={() => { setViewingDays(group); setDialog('days'); }}>View days</button>
+                      <IconButton label="Edit" icon="edit" onClick={() => openEditWeekDialog(group)} />
+                      <IconButton label="View days" icon="view" onClick={() => { setViewingDays(group); setDialog('days'); }} />
                     </>
                   )}
                 </span>
@@ -731,7 +731,9 @@ function StaffShifts() {
             <label className={fieldClass}>Shift<select className={inputClass} name="shiftId">{shifts.map((row) => <option key={row.id} value={row.id}>{row.employee_code} {String(row.work_date).slice(0, 10)} {String(row.start_time).slice(0, 5)}</option>)}</select></label>
             <label className={fieldClass}>Covering staff<select className={inputClass} name="targetStaffId">{(manager ? profiles.map((row) => ({ id: row.id, employee_code: row.employeeCode, display_name: row.displayName })) : colleagues).map((row) => <option key={row.id} value={row.id}>{row.employee_code} {row.display_name}</option>)}</select></label>
             <label className={fieldClass}>Reason<input className={inputClass} name="reason" required /></label>
-            <button type="submit" className={primaryButtonClass('w-auto')}>Request swap</button>
+            <div className="flex justify-end">
+              <button type="submit" className={primaryButtonClass('w-auto')}>Request swap</button>
+            </div>
           </form>
           <DataTable
             headers={['From', 'To', 'Shift', 'Reason', 'Status', '']}
@@ -743,24 +745,24 @@ function StaffShifts() {
               row.status,
               manager && row.status === 'PENDING' ? (
                 <span key={row.id} className="flex gap-2">
-                  <button type="button" className={textButtonClass} onClick={() => void api(`/api/staff/swaps/${row.id}/decide`, { method: 'POST', body: JSON.stringify({ decision: 'APPROVED' }) }).then(load)}>Approve</button>
-                  <button type="button" className={textButtonClass} onClick={() => void api(`/api/staff/swaps/${row.id}/decide`, { method: 'POST', body: JSON.stringify({ decision: 'REJECTED' }) }).then(load)}>Reject</button>
+                  <IconButton label="Approve" icon="approve" onClick={() => void api(`/api/staff/swaps/${row.id}/decide`, { method: 'POST', body: JSON.stringify({ decision: 'APPROVED' }) }).then(load)} />
+                  <IconButton label="Reject" icon="reject" tone="danger" onClick={() => void api(`/api/staff/swaps/${row.id}/decide`, { method: 'POST', body: JSON.stringify({ decision: 'REJECTED' }) }).then(load)} />
                 </span>
               ) : '—',
             ])}
           />
         </>
       )}
-      <Modal open={dialog === 'default'} title="Default shift" onClose={() => setDialog('closed')} footer={<><button type="button" className={secondaryButtonClass()} onClick={() => setDialog('closed')}>Cancel</button><button type="submit" form="default-shift-form" className={primaryButtonClass('w-auto')}>Save</button></>}>
-        <form id="default-shift-form" className="grid gap-4" onSubmit={(event) => void saveDefault(event)}>
+      <Modal wide open={dialog === 'default'} title="Default shift" onClose={() => setDialog('closed')} footer={<><button type="button" className={secondaryButtonClass()} onClick={() => setDialog('closed')}>Cancel</button><button type="submit" form="default-shift-form" className={primaryButtonClass('w-auto')}>Save</button></>}>
+        <form id="default-shift-form" className="grid gap-3 sm:grid-cols-2" onSubmit={(event) => void saveDefault(event)}>
           <label className={fieldClass}>Staff<select className={inputClass} name="staffId">{profiles.map((row) => <option key={row.id} value={row.id}>{row.employeeCode} {row.displayName}</option>)}</select></label>
           <label className={fieldClass}>Venue<select className={inputClass} name="venueId">{venues.map((venue) => <option key={venue.id} value={venue.id}>{venue.name}</option>)}</select></label>
           <label className={fieldClass}>Start<input className={inputClass} type="time" name="startTime" defaultValue="11:00" required /></label>
           <label className={fieldClass}>End<input className={inputClass} type="time" name="endTime" defaultValue="16:00" required /></label>
         </form>
       </Modal>
-      <Modal open={dialog === 'day' || dialog === 'edit' || dialog === 'edit-week'} title={dialog === 'edit-week' ? 'Edit week shift' : dialog === 'edit' ? 'Edit day shift' : 'Day shift'} onClose={() => setDialog('closed')} footer={<><button type="button" className={secondaryButtonClass()} onClick={() => setDialog('closed')}>Cancel</button><button type="submit" form="day-shift-form" className={primaryButtonClass('w-auto')}>Save</button></>}>
-        <form id="day-shift-form" key={`${dialog}-${editingGroup?.key ?? editing?.id ?? 'new'}`} className="grid gap-4" onSubmit={(event) => void saveDay(event)}>
+      <Modal wide open={dialog === 'day' || dialog === 'edit' || dialog === 'edit-week'} title={dialog === 'edit-week' ? 'Edit week shift' : dialog === 'edit' ? 'Edit day shift' : 'Day shift'} onClose={() => setDialog('closed')} footer={<><button type="button" className={secondaryButtonClass()} onClick={() => setDialog('closed')}>Cancel</button><button type="submit" form="day-shift-form" className={primaryButtonClass('w-auto')}>Save</button></>}>
+        <form id="day-shift-form" key={`${dialog}-${editingGroup?.key ?? editing?.id ?? 'new'}`} className="grid gap-3 sm:grid-cols-2" onSubmit={(event) => void saveDay(event)}>
           <label className={fieldClass}>Staff<select className={inputClass} name="staffId" defaultValue={editing?.staff_id}>{profiles.map((row) => <option key={row.id} value={row.id}>{row.employeeCode} {row.displayName}</option>)}</select></label>
           <label className={fieldClass}>Venue
             <select className={inputClass} name="venueId" value={venueId} onChange={(event) => void changeVenue(event.target.value)}>
@@ -768,12 +770,12 @@ function StaffShifts() {
             </select>
           </label>
           {dialog === 'day' && (
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-3 sm:col-span-2 sm:grid-cols-2">
               <CheckboxField label="Custom date" checked={scheduleMode === 'date'} onChange={(checked) => { if (checked) setScheduleMode('date'); }} />
               <CheckboxField label="Custom week" checked={scheduleMode === 'week'} onChange={(checked) => { if (checked) setScheduleMode('week'); }} />
             </div>
           )}
-          <label className={fieldClass}>Template
+          <label className={`${fieldClass} sm:col-span-2`}>Template
             <select className={inputClass} name="templateId" value={templateId} onChange={(event) => applyTemplate(event.target.value)}>
               <option value="">Custom times</option>
               {templates.map((item) => <option key={item.id} value={item.id}>{item.name} {String(item.start_time).slice(0, 5)}-{String(item.end_time).slice(0, 5)}</option>)}
@@ -800,8 +802,8 @@ function StaffShifts() {
             String(row.end_time).slice(0, 5),
             manager ? (
               <span key={row.id} className="flex gap-2">
-                <button type="button" className={textButtonClass} onClick={() => openEditDialog(row)}>Edit</button>
-                <button type="button" className={textButtonClass} onClick={() => void api(`/api/staff/shifts/${row.id}/cancel`, { method: 'POST' }).then(() => { setDialog('closed'); setViewingDays(null); load(); }).catch((err: Error) => setError(err.message))}>Cancel</button>
+                <IconButton label="Edit" icon="edit" onClick={() => openEditDialog(row)} />
+                <IconButton label="Cancel" icon="cancel" tone="danger" onClick={() => void api(`/api/staff/shifts/${row.id}/cancel`, { method: 'POST' }).then(() => { setDialog('closed'); setViewingDays(null); load(); }).catch((err: Error) => setError(err.message))} />
               </span>
             ) : '—',
           ])}
@@ -885,20 +887,20 @@ function StaffLeave() {
           row.status,
           manager && row.status === 'PENDING' ? (
             <span key={row.id} className="flex gap-2">
-              <button type="button" className={textButtonClass} onClick={() => setApproveId(row.id)}>Approve</button>
-              <button type="button" className={textButtonClass} onClick={() => { setRejectId(row.id); setRejectNote(''); }}>Reject</button>
+              <IconButton label="Approve" icon="approve" onClick={() => setApproveId(row.id)} />
+              <IconButton label="Reject" icon="reject" tone="danger" onClick={() => { setRejectId(row.id); setRejectNote(''); }} />
             </span>
           ) : '—',
         ])}
       />
-      <Modal open={open} title="New leave request" onClose={() => setOpen(false)} footer={<><button type="button" className={secondaryButtonClass()} onClick={() => setOpen(false)}>Cancel</button><button type="submit" form="leave-form" className={primaryButtonClass('w-auto')}>Submit</button></>}>
-        <form id="leave-form" className="grid gap-4" onSubmit={(event) => void save(event)}>
+      <Modal wide open={open} title="New leave request" onClose={() => setOpen(false)} footer={<><button type="button" className={secondaryButtonClass()} onClick={() => setOpen(false)}>Cancel</button><button type="submit" form="leave-form" className={primaryButtonClass('w-auto')}>Submit</button></>}>
+        <form id="leave-form" className="grid gap-3 sm:grid-cols-2" onSubmit={(event) => void save(event)}>
           {manager && <label className={fieldClass}>Staff<select className={inputClass} name="staffId">{profiles.map((row) => <option key={row.id} value={row.id}>{row.employeeCode} {row.displayName}</option>)}</select></label>}
           <label className={fieldClass}>Venue<select className={inputClass} name="venueId">{venues.map((venue) => <option key={venue.id} value={venue.id}>{venue.name}</option>)}</select></label>
           <label className={fieldClass}>Type<select className={inputClass} name="kind"><option value="LEAVE">Leave</option><option value="UNAVAILABLE">Unavailable</option></select></label>
           <label className={fieldClass}>Start<input className={inputClass} type="date" name="startDate" required /></label>
           <label className={fieldClass}>End<input className={inputClass} type="date" name="endDate" required /></label>
-          <label className={fieldClass}>Reason<input className={inputClass} name="reason" required /></label>
+          <label className={`${fieldClass} sm:col-span-2`}>Reason<input className={inputClass} name="reason" required /></label>
         </form>
       </Modal>
       <ConfirmDialog open={approveId !== null} title="Approve leave" message="Are you sure you want to approve this leave request?" confirmLabel="Approve" onCancel={() => setApproveId(null)} onConfirm={() => { if (approveId) void decide(approveId, 'APPROVED'); }} />
@@ -1026,8 +1028,8 @@ function StaffAttendance() {
             row.status,
             row.status === 'PENDING' ? (
               <span key={row.id} className="flex gap-2">
-                <button type="button" className={textButtonClass} onClick={() => void api(`/api/staff/attendance/corrections/${row.id}/decide`, { method: 'POST', body: JSON.stringify({ decision: 'APPROVED' }) }).then(load)}>Approve</button>
-                <button type="button" className={textButtonClass} onClick={() => void api(`/api/staff/attendance/corrections/${row.id}/decide`, { method: 'POST', body: JSON.stringify({ decision: 'REJECTED' }) }).then(load)}>Reject</button>
+                <IconButton label="Approve" icon="approve" onClick={() => void api(`/api/staff/attendance/corrections/${row.id}/decide`, { method: 'POST', body: JSON.stringify({ decision: 'APPROVED' }) }).then(load)} />
+                <IconButton label="Reject" icon="reject" tone="danger" onClick={() => void api(`/api/staff/attendance/corrections/${row.id}/decide`, { method: 'POST', body: JSON.stringify({ decision: 'REJECTED' }) }).then(load)} />
               </span>
             ) : '—',
           ])}
@@ -1036,7 +1038,7 @@ function StaffAttendance() {
       {tab === 'summary' && manager && (
         <>
           <FilterBar>
-            <label className={fieldClass}>Month<input className={inputClass} type="month" value={month} onChange={(event) => setMonth(event.target.value)} /></label>
+            <label className={`${fieldClass} w-[11.5rem]`}>Month<input className={inputClass} type="month" value={month} onChange={(event) => setMonth(event.target.value)} /></label>
           </FilterBar>
           <DataTable
             headers={['Employee', 'Name', 'Present', 'Late', 'Missing out']}
@@ -1044,14 +1046,14 @@ function StaffAttendance() {
           />
         </>
       )}
-      <Modal open={correctionOpen} title="New correction" onClose={() => setCorrectionOpen(false)} footer={<><button type="button" className={secondaryButtonClass()} onClick={() => setCorrectionOpen(false)}>Cancel</button><button type="submit" form="correction-form" className={primaryButtonClass('w-auto')}>Submit</button></>}>
-        <form id="correction-form" className="grid gap-4" onSubmit={(event) => void correct(event)}>
-          <label className={fieldClass}>Shift
+      <Modal wide open={correctionOpen} title="New correction" onClose={() => setCorrectionOpen(false)} footer={<><button type="button" className={secondaryButtonClass()} onClick={() => setCorrectionOpen(false)}>Cancel</button><button type="submit" form="correction-form" className={primaryButtonClass('w-auto')}>Submit</button></>}>
+        <form id="correction-form" className="grid gap-3 sm:grid-cols-2" onSubmit={(event) => void correct(event)}>
+          <label className={`${fieldClass} sm:col-span-2`}>Shift
             <select className={inputClass} name="shiftId">{shifts.map((row) => <option key={row.id} value={row.id}>{row.employee_code} {row.display_name} {formatDay(String(row.work_date))}</option>)}</select>
           </label>
           <label className={fieldClass}>Check in<input className={inputClass} type="datetime-local" name="checkInAt" /></label>
           <label className={fieldClass}>Check out<input className={inputClass} type="datetime-local" name="checkOutAt" /></label>
-          <label className={fieldClass}>Reason<input className={inputClass} name="reason" required /></label>
+          <label className={`${fieldClass} sm:col-span-2`}>Reason<input className={inputClass} name="reason" required /></label>
         </form>
       </Modal>
     </>
@@ -1122,16 +1124,16 @@ function StaffTasks() {
           row.due_at ? new Date(String(row.due_at)).toLocaleString() : '—',
           row.overdue ? `${row.status} · overdue` : String(row.status),
           <span key={String(row.id)} className="flex gap-2">
-            {manager && <button type="button" className={textButtonClass} onClick={() => { setEditing(row); setDialog('edit'); }}>Edit</button>}
-            {row.status !== 'DONE' && <button type="button" className={textButtonClass} onClick={() => void api(`/api/staff/tasks/${row.id}`, { method: 'PATCH', body: JSON.stringify({ status: 'DONE' }) }).then(load)}>Complete</button>}
+            {manager && <IconButton label="Edit" icon="edit" onClick={() => { setEditing(row); setDialog('edit'); }} />}
+            {row.status !== 'DONE' && <IconButton label="Complete" icon="complete" onClick={() => void api(`/api/staff/tasks/${row.id}`, { method: 'PATCH', body: JSON.stringify({ status: 'DONE' }) }).then(load)} />}
           </span>,
         ])}
       />
-      <Modal open={dialog !== 'closed'} title={dialog === 'edit' ? 'Edit task' : 'New task'} onClose={() => setDialog('closed')} footer={<><button type="button" className={secondaryButtonClass()} onClick={() => setDialog('closed')}>Cancel</button><button type="submit" form="task-form" className={primaryButtonClass('w-auto')}>Save</button></>}>
-        <form id="task-form" className="grid gap-4" onSubmit={(event) => void save(event)}>
+      <Modal wide open={dialog !== 'closed'} title={dialog === 'edit' ? 'Edit task' : 'New task'} onClose={() => setDialog('closed')} footer={<><button type="button" className={secondaryButtonClass()} onClick={() => setDialog('closed')}>Cancel</button><button type="submit" form="task-form" className={primaryButtonClass('w-auto')}>Save</button></>}>
+        <form id="task-form" className="grid gap-3 sm:grid-cols-2" onSubmit={(event) => void save(event)}>
           <label className={fieldClass}>Venue<select className={inputClass} name="venueId" defaultValue={String(editing?.venue_id ?? '')}>{venues.map((venue) => <option key={venue.id} value={venue.id}>{venue.name}</option>)}</select></label>
           <label className={fieldClass}>Title<input className={inputClass} name="title" defaultValue={String(editing?.title ?? '')} required /></label>
-          <label className={fieldClass}>Description<textarea className={inputClass} name="description" defaultValue={String(editing?.description ?? '')} /></label>
+          <label className={`${fieldClass} sm:col-span-2`}>Description<textarea className={inputClass} name="description" rows={2} defaultValue={String(editing?.description ?? '')} /></label>
           <label className={fieldClass}>Category<input className={inputClass} name="category" defaultValue={String(editing?.category ?? 'Floor')} required /></label>
           <label className={fieldClass}>Priority<select className={inputClass} name="priority" defaultValue={String(editing?.priority ?? 'MEDIUM')}><option>MEDIUM</option><option>LOW</option><option>HIGH</option></select></label>
           <label className={fieldClass}>Due<input className={inputClass} type="datetime-local" name="dueAt" defaultValue={editing?.due_at ? toLocalInput(String(editing.due_at)) : ''} required /></label>

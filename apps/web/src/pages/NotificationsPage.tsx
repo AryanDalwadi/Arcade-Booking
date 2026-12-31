@@ -52,18 +52,16 @@ export function NotificationsPage() {
   return (
     <>
       <PageTitle eyebrow="NOTIFICATIONS" title="Email deliveries" />
-      <p className={`${noteClass} mb-5`}>Emails recorded for bookings, payments, cancellations, and rewards.</p>
+      <p className={`${noteClass} mb-3`}>Emails recorded for bookings, payments, cancellations, and rewards.</p>
       <FilterBar>
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <FilterField label="From">
-            <input className={inputClass} type="date" value={from} onChange={(event) => { setFrom(event.target.value); setPage(1); }} />
-          </FilterField>
-          <FilterField label="To">
-            <input className={inputClass} type="date" value={to} onChange={(event) => { setTo(event.target.value); setPage(1); }} />
-          </FilterField>
-          <FilterTextInput label="Email" value={email} onChange={(value) => { setEmail(value); setPage(1); }} placeholder="Search email…" />
-          <FilterSelect label="Status" value={status} onChange={(value) => { setStatus(value); setPage(1); }} options={STATUS_OPTIONS} />
-        </div>
+        <FilterField label="From">
+          <input className={inputClass} type="date" value={from} onChange={(event) => { setFrom(event.target.value); setPage(1); }} />
+        </FilterField>
+        <FilterField label="To">
+          <input className={inputClass} type="date" value={to} onChange={(event) => { setTo(event.target.value); setPage(1); }} />
+        </FilterField>
+        <FilterTextInput label="Email" value={email} onChange={(value) => { setEmail(value); setPage(1); }} placeholder="Search email…" wide />
+        <FilterSelect label="Status" value={status} onChange={(value) => { setStatus(value); setPage(1); }} options={STATUS_OPTIONS} />
       </FilterBar>
       {dateOrderInvalid && <ResourceMessage kind="error">The from date must be on or before the to date.</ResourceMessage>}
       {deliveriesStatus === 'loading' && deliveries.length === 0 && (

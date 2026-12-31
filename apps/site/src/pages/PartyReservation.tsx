@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { furthestPartyStep, readActiveConversationId } from '../partyDraft';
+import { usePartyDraft } from '../partyDraftContext';
+import { readGuestSession, saveConversationDraft } from '../services/aiChatService';
 import type { BookingRules, Inclusion, PackageTemplate, PartyAddonLine, PartyAvailability, PartyQuote, PartyType, TaxSnapshot, Venue, VenueAddonOffer, VenuePackage } from '@arcade/contracts';
 import { api } from '../api';
 import { useAuth } from '../auth';
@@ -44,7 +47,10 @@ type Pack = PackageTemplate | VenuePackage;
 
 export function PartyReservation({ partyCode = '' }: { partyCode?: string }) {
   const { token } = useAuth();
+  const partyDraft = usePartyDraft();
   const [params] = useSearchParams();
+  const hydratedDraft = useRef(false);
+  const seenPackageCode = useRef(params.get('package') || partyDraft.draft.packageCode || '');
   const [venues, setVenues] = useState<Venue[]>([]);
   const [partyTypes, setPartyTypes] = useState<PartyType[]>([]);
   const [inclusions, setInclusions] = useState<Inclusion[]>([]);
@@ -57,24 +63,34 @@ export function PartyReservation({ partyCode = '' }: { partyCode?: string }) {
   const [chosenAddons, setChosenAddons] = useState<AddonChoice[]>([]);
   const [quote, setQuote] = useState<PartyQuote | null>(null);
   const [redeemPoints, setRedeemPoints] = useState(0);
-  const [couponCode, setCouponCode] = useState('');
-  const [couponDraft, setCouponDraft] = useState('');
+  const [couponCode, setCouponCode] = useState(partyDraft.draft.couponCode ?? '');
+  const [couponDraft, setCouponDraft] = useState(partyDraft.draft.couponCode ?? '');
   const [acceptedCents, setAcceptedCents] = useState<number | null>(null);
   const [priceConfirm, setPriceConfirm] = useState<{ amountCents: number; currency: string; code?: string } | null>(null);
   const [usePoints, setUsePoints] = useState(false);
   const [pointOffer, setPointOffer] = useState<{ points: number; discountCents: number } | null>(null);
   const [quoteNote, setQuoteNote] = useState('');
-  const [venueId, setVenueId] = useState(params.get('venue') ?? '');
-  const [packageCode, setPackageCode] = useState(params.get('package') ?? '');
-  const [guests, setGuests] = useState(0);
+  const [venueId, setVenueId] = useState(params.get('venue') || partyDraft.draft.venueId || '');
+  const [packageCode, setPackageCode] = useState(params.get('package') || partyDraft.draft.packageCode || '');
+  const [guests, setGuests] = useState(partyDraft.draft.guestCount ?? 0);
   const [cursor, setCursor] = useState(() => new Date());
-  const [day, setDay] = useState('');
-  const [time, setTime] = useState('');
+  const [day, setDay] = useState(partyDraft.draft.date ?? '');
+  const [time, setTime] = useState(partyDraft.draft.clock ?? '');
   const [honorName, setHonorName] = useState('');
   const [honorAge, setHonorAge] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [notes, setNotes] = useState('');
   const [detailsOpen, setDetailsOpen] = useState(true);
-  const [step, setStep] = useState<Step>(params.get('venue') && params.get('package') ? 'when' : 'venue');
+  const [step, setStep] = useState<Step>(() => {
+    if (params.get('venue') && params.get('package') && !partyDraft.draft.date) return 'when';
+    return furthestPartyStep({
+      venueId: params.get('venue') || partyDraft.draft.venueId,
+      packageCode: params.get('package') || partyDraft.draft.packageCode,
+      guestCount: partyDraft.draft.guestCount,
+      date: partyDraft.draft.date,
+      clock: partyDraft.draft.clock,
+    });
+  });
   const [period, setPeriod] = useState<DayPeriod>('Morning');
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
@@ -148,8 +164,54 @@ export function PartyReservation({ partyCode = '' }: { partyCode?: string }) {
   useEffect(() => {
     if (!selected) return;
     setGuests((current) => current >= selected.minGuests && current <= selected.maxGuests ? current : selected.minGuests);
+    if (seenPackageCode.current === selected.code) return;
+    seenPackageCode.current = selected.code;
     setTime('');
   }, [selected]);
+
+  useEffect(() => {
+    if (hydratedDraft.current || venues.length === 0) return;
+    const draft = partyDraft.draft;
+    if (draft.venueId && !params.get('venue')) setVenueId(draft.venueId);
+    if (draft.packageCode && !params.get('package')) setPackageCode(draft.packageCode);
+    if (draft.guestCount) setGuests(draft.guestCount);
+    if (draft.date) setDay(draft.date);
+    if (draft.clock) setTime(draft.clock);
+    if (draft.addons?.length) setChosenAddons(draft.addons);
+    if (draft.couponCode) {
+      setCouponCode(draft.couponCode);
+      setCouponDraft(draft.couponCode);
+    }
+    hydratedDraft.current = true;
+  }, [params, partyDraft.draft, venues.length]);
+
+  useEffect(() => {
+    if (!hydratedDraft.current || paid) return;
+    setTime(partyDraft.draft.clock ?? '');
+  }, [paid, partyDraft.draft.clock]);
+
+  useEffect(() => {
+    if (paid) return;
+    if (!hydratedDraft.current && venues.length === 0) return;
+    partyDraft.setDraft({
+      venueId: venueId || undefined,
+      venueName: venue?.name,
+      timezone: venue?.timezone,
+      packageCode: packageCode || undefined,
+      packageName: selected?.name,
+      guestCount: guests || undefined,
+      date: day || undefined,
+      clock: time || undefined,
+      addons: chosenAddons.length > 0 ? chosenAddons : undefined,
+      couponCode: couponCode || undefined,
+      quote: quote ? {
+        amountCents: quote.amountCents,
+        currency: quote.currency,
+        packageCents: quote.packageCents,
+        loyaltyDiscountCents: quote.loyaltyDiscountCents,
+      } : partyDraft.draft.quote,
+    });
+  }, [chosenAddons, couponCode, day, guests, packageCode, paid, quote, selected?.name, time, venue?.name, venue?.timezone, venueId]);
 
   const guestChoices = useMemo(() => {
     if (!selected) return [];
@@ -362,8 +424,8 @@ export function PartyReservation({ partyCode = '' }: { partyCode?: string }) {
     if (current === 'package') return Boolean(selected);
     if (current === 'guests') return Boolean(selected) && guests >= (selected?.minGuests ?? 1);
     if (current === 'when') return Boolean(day && time);
-    if (current === 'extras') return Boolean(day && time && quote && !quoteNote);
-    if (current === 'info') return Boolean(firstName.trim() && lastName.trim() && phone.trim() && email.trim());
+    if (current === 'extras') return Boolean(day && time && quote && !quoteNote && honorName.trim() && honorAge);
+    if (current === 'info') return contactReady({ firstName, lastName, phone, email });
     return Boolean(hold);
   }
 
@@ -384,6 +446,7 @@ export function PartyReservation({ partyCode = '' }: { partyCode?: string }) {
       return;
     }
     setError('');
+    setFieldErrors({});
     setStep(target);
   }
 
@@ -392,13 +455,29 @@ export function PartyReservation({ partyCode = '' }: { partyCode?: string }) {
     const next = bookingFlow[index + 1]?.id;
     if (!next || next === 'info' || next === 'review' || !stepReady(step)) return;
     setError('');
+    setFieldErrors({});
     setStep(next);
   }
 
   function openInformation(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (step !== 'extras') return;
-    if (!selected || !venue || !day || time === '') return;
+    const nextErrors = guestOfHonorErrors(honorName, honorAge);
+    setFieldErrors(nextErrors);
+    if (!selected || !venue || !day || time === '') {
+      setError('Choose a date and time first.');
+      return;
+    }
+    if (!quote || quoteNote) {
+      setError(quoteNote || 'Wait for the price to finish updating.');
+      return;
+    }
+    if (nextErrors.honorName || nextErrors.honorAge) {
+      setError('Enter the guest of honor name and age to continue.');
+      return;
+    }
+    setFieldErrors({});
+    setError('');
     setStep('info');
   }
 
@@ -418,6 +497,12 @@ export function PartyReservation({ partyCode = '' }: { partyCode?: string }) {
   async function openReview(event?: FormEvent<HTMLFormElement>, force = false) {
     event?.preventDefault();
     if (!selected || !venue || !day || !time || reserving) return;
+    const nextErrors = contactFieldErrors({ firstName, lastName, phone, email });
+    setFieldErrors(nextErrors);
+    if (nextErrors.firstName || nextErrors.lastName || nextErrors.phone || nextErrors.email) {
+      setError('Check the highlighted fields and try again.');
+      return;
+    }
     setError('');
     setReserving(true);
     try {
@@ -587,6 +672,11 @@ export function PartyReservation({ partyCode = '' }: { partyCode?: string }) {
         description: `${selected.name} party at ${venue.name}`,
       });
       setPaid(true);
+      partyDraft.clearDraft();
+      const conversationId = readActiveConversationId();
+      if (conversationId) {
+        void saveConversationDraft(conversationId, {}, token, readGuestSession()).catch(() => undefined);
+      }
     } catch (reason) {
       const message = reason instanceof Error ? reason.message : 'Payment failed';
       setError(message === 'Checkout closed' ? 'Payment window closed. You can open it again.' : message);
@@ -615,16 +705,16 @@ export function PartyReservation({ partyCode = '' }: { partyCode?: string }) {
 
   if (step === 'info') {
     return (
-      <form onSubmit={openReview} autoComplete="off" className="mx-auto max-w-5xl">
+      <form onSubmit={openReview} autoComplete="off" noValidate className="mx-auto max-w-5xl">
         <BookingStepper current={step} canReach={canReach} onPick={(target) => void goTo(target)} />
-        <StepArrows kicker={venue?.name ?? 'Party'} title="Your information" onBack={() => void goTo('extras')} nextLabel="Continue" nextDisabled={reserving || !stepReady('info')} nextType="submit" />
+        <StepArrows kicker={venue?.name ?? 'Party'} title="Your information" onBack={() => void goTo('extras')} nextLabel="Continue" nextDisabled={reserving} nextType="submit" />
         <div className="rounded-3xl border border-line bg-panel p-6 md:p-8">
         <p className="text-sm text-muted">Please enter your contact information. An email address is required for a confirmation receipt. You will review the reservation on the next page.</p>
         <div className="mt-6 space-y-4 border-t border-line pt-6">
-          <ContactField label="First name" value={firstName} onChange={setFirstName} required />
-          <ContactField label="Last name" value={lastName} onChange={setLastName} required />
-          <ContactField label="Phone number" value={phone} onChange={setPhone} required />
-          <ContactField label="E-mail" value={email} onChange={setEmail} type="email" required />
+          <ContactField label="First name" value={firstName} onChange={(value) => { setFirstName(value); setFieldErrors((current) => ({ ...current, firstName: '' })); }} required error={fieldErrors.firstName} />
+          <ContactField label="Last name" value={lastName} onChange={(value) => { setLastName(value); setFieldErrors((current) => ({ ...current, lastName: '' })); }} required error={fieldErrors.lastName} />
+          <ContactField label="Phone number" value={phone} onChange={(value) => { setPhone(value.replace(/\D/g, '').slice(0, 10)); setFieldErrors((current) => ({ ...current, phone: '' })); }} required error={fieldErrors.phone} inputMode="numeric" maxLength={10} />
+          <ContactField label="E-mail" value={email} onChange={(value) => { setEmail(value); setFieldErrors((current) => ({ ...current, email: '' })); }} type="email" required error={fieldErrors.email} />
         </div>
         <label className="mt-6 flex items-start gap-3 text-sm">
           <input type="checkbox" checked={deals} onChange={(event) => setDeals(event.target.checked)} className="mt-1" />
@@ -639,7 +729,7 @@ export function PartyReservation({ partyCode = '' }: { partyCode?: string }) {
         )}
         <div className="mt-8 flex items-center justify-between gap-3 border-t border-line pt-6">
           <button type="button" onClick={() => void goTo('extras')} className="rounded-full border border-line px-5 py-3 text-sm font-semibold">Back</button>
-          <button type="submit" disabled={reserving || !stepReady('info')} className="rounded-full bg-mint px-5 py-3 font-semibold text-mint-ink">{reserving ? 'Holding this time…' : 'Continue'}</button>
+          <button type="submit" disabled={reserving} className="rounded-full bg-mint px-5 py-3 font-semibold text-mint-ink disabled:opacity-60">{reserving ? 'Holding this time…' : 'Continue'}</button>
         </div>
         </div>
       </form>
@@ -815,7 +905,7 @@ export function PartyReservation({ partyCode = '' }: { partyCode?: string }) {
   const periodSlots = selectedDay?.slots.filter((slot) => periodOf(slot.clock) === period) ?? [];
 
   return (
-    <form onSubmit={openInformation} className={`mx-auto items-start gap-6 ${step === 'when' ? 'max-w-5xl' : 'grid max-w-6xl lg:grid-cols-[1.4fr_0.8fr]'}`}>
+    <form onSubmit={openInformation} noValidate className={`mx-auto items-start gap-6 ${step === 'when' ? 'max-w-5xl' : 'grid max-w-6xl lg:grid-cols-[1.4fr_0.8fr]'}`}>
       <div className="space-y-6">
         <BookingStepper current={step} canReach={canReach} onPick={(target) => void goTo(target)} />
         <StepArrows
@@ -824,7 +914,7 @@ export function PartyReservation({ partyCode = '' }: { partyCode?: string }) {
           onBack={earlier && earlier !== 'review' ? () => void goTo(earlier) : undefined}
           onNext={step === 'extras' ? undefined : goNext}
           nextType={step === 'extras' ? 'submit' : 'button'}
-          nextDisabled={step === 'extras' ? !stepReady('extras') : !stepReady(step)}
+          nextDisabled={step === 'extras' ? false : !stepReady(step)}
           nextLabel={step === 'extras' ? 'Continue' : 'Next'}
         />
 
@@ -1074,14 +1164,16 @@ export function PartyReservation({ partyCode = '' }: { partyCode?: string }) {
         <>
         <section className="grid gap-4 rounded-3xl border border-line bg-panel p-6 md:grid-cols-2">
           <h2 className="font-display text-xl md:col-span-2">Guest of honor</h2>
-          <label className="text-sm">Name
-            <input value={honorName} onChange={(event) => setHonorName(event.target.value)} className="mt-1 w-full rounded-xl border border-line bg-void px-3 py-3" />
+          <label className="text-sm">Name *
+            <input value={honorName} onChange={(event) => { setHonorName(event.target.value); setFieldErrors((current) => ({ ...current, honorName: '' })); }} aria-invalid={Boolean(fieldErrors.honorName)} className="mt-1 w-full rounded-xl border border-line bg-void px-3 py-3" />
+            {fieldErrors.honorName && <span className="mt-1 block text-sm text-danger">{fieldErrors.honorName}</span>}
           </label>
-          <label className="text-sm">Age
-            <select value={honorAge} onChange={(event) => setHonorAge(event.target.value)} className="mt-1 w-full rounded-xl border border-line bg-void px-3 py-3">
+          <label className="text-sm">Age *
+            <select value={honorAge} onChange={(event) => { setHonorAge(event.target.value); setFieldErrors((current) => ({ ...current, honorAge: '' })); }} aria-invalid={Boolean(fieldErrors.honorAge)} className="mt-1 w-full rounded-xl border border-line bg-void px-3 py-3">
               <option value="">Choose</option>
               {Array.from({ length: 18 }, (_, age) => age + 1).map((age) => <option key={age} value={age}>{age}</option>)}
             </select>
+            {fieldErrors.honorAge && <span className="mt-1 block text-sm text-danger">{fieldErrors.honorAge}</span>}
           </label>
         </section>
 
@@ -1093,7 +1185,7 @@ export function PartyReservation({ partyCode = '' }: { partyCode?: string }) {
         {quoteNote && addonOffers.length === 0 && <p className="text-sm text-warn">{quoteNote}</p>}
         <div className="flex items-center justify-between gap-3">
           <button type="button" onClick={() => void goTo('when')} className="rounded-full border border-line px-6 py-3 text-sm font-semibold">Back</button>
-          <button type="submit" disabled={!stepReady('extras')} className="rounded-full bg-mint px-6 py-3 font-semibold text-mint-ink">
+          <button type="submit" className="rounded-full bg-mint px-6 py-3 font-semibold text-mint-ink">
             Continue
           </button>
         </div>
@@ -1210,17 +1302,52 @@ export function PartyReservation({ partyCode = '' }: { partyCode?: string }) {
   );
 }
 
-function ContactField({ label, value, onChange, type = 'text', required = false }: {
+type FieldErrors = {
+  honorName?: string;
+  honorAge?: string;
+  firstName?: string;
+  lastName?: string;
+  phone?: string;
+  email?: string;
+};
+
+export function guestOfHonorErrors(name: string, age: string): FieldErrors {
+  return {
+    honorName: name.trim() ? '' : 'Enter the guest of honor name.',
+    honorAge: /^(?:[1-9]|1[0-8])$/.test(age) ? '' : 'Choose the guest of honor age.',
+  };
+}
+
+export function contactFieldErrors(input: { firstName: string; lastName: string; phone: string; email: string }): FieldErrors {
+  const email = input.email.trim();
+  return {
+    firstName: input.firstName.trim() ? '' : 'Enter your first name.',
+    lastName: input.lastName.trim() ? '' : 'Enter your last name.',
+    phone: /^[6-9]\d{9}$/.test(input.phone.trim()) ? '' : 'Enter a 10-digit mobile number.',
+    email: !email ? 'Enter your email address.' : /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? '' : 'Enter a valid email address.',
+  };
+}
+
+function contactReady(input: { firstName: string; lastName: string; phone: string; email: string }) {
+  const errors = contactFieldErrors(input);
+  return !errors.firstName && !errors.lastName && !errors.phone && !errors.email;
+}
+
+function ContactField({ label, value, onChange, type = 'text', required = false, error, inputMode, maxLength }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
   type?: string;
   required?: boolean;
+  error?: string;
+  inputMode?: 'numeric' | 'email' | 'text';
+  maxLength?: number;
 }) {
   return (
     <label className="grid items-center gap-3 text-sm sm:grid-cols-[140px_1fr]">
-      <span className="font-semibold">{label}</span>
-      <input required={required} type={type} value={value} autoComplete="off" onChange={(event) => onChange(event.target.value)} className="rounded-xl border border-line bg-void px-3 py-3" />
+      <span className="font-semibold">{label}{required ? ' *' : ''}</span>
+      <input required={required} type={type} value={value} autoComplete="off" inputMode={inputMode} maxLength={maxLength} aria-invalid={Boolean(error)} onChange={(event) => onChange(event.target.value)} className="rounded-xl border border-line bg-void px-3 py-3" />
+      {error && <span className="text-sm text-danger sm:col-start-2">{error}</span>}
     </label>
   );
 }

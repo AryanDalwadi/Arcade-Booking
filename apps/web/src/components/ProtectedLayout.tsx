@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { Navigate, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import type { MenuAccess } from '@arcade/contracts';
-import { BrandMark, cx } from './ui';
+import type { AppModule, MenuAccess } from '@arcade/contracts';
+import { api } from '../api';
+import { BrandMark, cx, secondaryButtonClass } from './ui';
 import { logout, type SessionUser } from '../features/authSlice';
 import { menuGrants } from '../features/menuAccess';
 import { buildMenuTree, type MenuNode } from '../features/menuTree';
 import { fetchMenuAccess } from '../features/menusSlice';
+import { readSelectedModuleId, writeSelectedModuleId } from '../features/moduleContext';
 import { canAccessAdmin } from '../features/roles';
 import { useAppDispatch, useAppSelector } from '../store';
 
@@ -21,10 +23,32 @@ export function PortalLayout({ portal }: { portal: 'customer' | 'admin' }) {
   const accessStatus = useAppSelector((state) => state.menus.accessStatus);
   const dispatch = useAppDispatch();
   const location = useLocation();
+  const [modules, setModules] = useState<AppModule[]>([]);
+  const [modulesReady, setModulesReady] = useState(portal !== 'admin');
+  const [selectedModuleId, setSelectedModuleId] = useState<string | null>(() => readSelectedModuleId());
 
   useEffect(() => {
     if (portal === 'admin') void dispatch(fetchMenuAccess());
   }, [dispatch, portal]);
+
+  useEffect(() => {
+    if (portal !== 'admin') return;
+    void api<{ success: true; data: AppModule[] }>('/api/identity/modules/access')
+      .then((body) => setModules(body.data))
+      .catch(() => setModules([]))
+      .finally(() => setModulesReady(true));
+  }, [portal]);
+
+  useEffect(() => {
+    if (portal !== 'admin') return;
+    const inferred = moduleIdForPath(location.pathname, menuAccess);
+    if (inferred) {
+      writeSelectedModuleId(inferred);
+      setSelectedModuleId(inferred);
+      return;
+    }
+    setSelectedModuleId(readSelectedModuleId());
+  }, [location.pathname, menuAccess, portal]);
 
   if (!user) return <Navigate to="/login" replace state={{ from: location }} />;
   if (portal === 'admin' && !canAccessAdmin(user)) {
@@ -38,16 +62,26 @@ export function PortalLayout({ portal }: { portal: 'customer' | 'admin' }) {
     && accessStatus === 'succeeded'
     && !canOpenAdminPath(location.pathname, menuAccess)
   ) {
+    if (!modulesReady) return null;
+    const landing = modules.find((module) => module.url === (location.pathname.replace(/\/$/, '') || '/admin'));
+    const fallback = landing ? firstGrantedMenuUrl(landing.id, menuAccess) : null;
+    if (fallback && fallback !== location.pathname) {
+      return <Navigate to={fallback} replace />;
+    }
     return <Navigate to="/forbidden" replace />;
   }
-  const adminTree = buildMenuTree(menuAccess).filter((node) => node.url !== '/admin/modules');
+  const scopedMenus = selectedModuleId
+    ? menuAccess.filter((menu) => menu.moduleId === selectedModuleId)
+    : menuAccess;
+  const adminTree = buildMenuTree(scopedMenus).filter((node) => node.url !== '/admin/modules');
+  const currentModule = modules.find((module) => module.id === selectedModuleId);
   const moduleLauncher = portal === 'admin' && (location.pathname.replace(/\/$/, '') || '/admin') === '/admin/modules';
 
   if (moduleLauncher) {
     return (
       <div className="flex min-h-screen flex-col">
         <AccountMenu user={user} />
-        <main className="min-w-0 flex-1 overflow-auto px-[clamp(24px,5vw,72px)] py-[42px] max-sm:px-4 max-sm:py-7">
+        <main className="min-w-0 flex-1 overflow-auto px-5 py-5 max-sm:px-3 max-sm:py-4">
           <Outlet />
         </main>
       </div>
@@ -57,7 +91,7 @@ export function PortalLayout({ portal }: { portal: 'customer' | 'admin' }) {
   return (
     <div className="grid min-h-screen grid-cols-[272px_minmax(0,1fr)] max-lg:grid-cols-[76px_minmax(0,1fr)]">
       <aside className="sticky top-0 flex h-screen min-h-0 flex-col border-r border-line bg-void-deep/94 px-3 py-7 max-lg:px-2.5 max-lg:py-6">
-        <BrandMark compactOnNarrow label={portal === 'admin' ? 'ARCADE ADMIN' : 'NEON ARCADE'} />
+        <BrandMark compactOnNarrow label={portal === 'admin' ? (currentModule?.label ?? 'ARCADE ADMIN') : 'NEON ARCADE'} />
         <nav className="mt-8 grid min-h-0 flex-1 content-start gap-1 overflow-y-auto" aria-label="Main navigation">
           {portal === 'admin'
             ? <AdminNav nodes={adminTree} />
@@ -75,7 +109,7 @@ export function PortalLayout({ portal }: { portal: 'customer' | 'admin' }) {
       </aside>
       <div className="flex min-w-0 flex-col">
         <AccountMenu user={user} showModulesLink={portal === 'admin'} />
-        <main className="min-w-0 overflow-auto px-[clamp(24px,5vw,72px)] py-[42px] max-sm:px-4 max-sm:py-7">
+        <main className="min-w-0 overflow-auto px-5 py-5 max-sm:px-3 max-sm:py-4">
           <Outlet />
         </main>
       </div>
@@ -88,7 +122,9 @@ export function AccountMenu({ user, showModulesLink = false }: { user: SessionUs
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
-  const role = user.roles.join(', ') || 'STAFF';
+  const role = [...new Set(user.roles)].join(', ') || 'STAFF';
+  const identity = user.staffCode || user.email;
+  const showIdentity = Boolean(identity && identity !== role && identity !== user.displayName);
 
   useEffect(() => {
     if (!open) return;
@@ -115,8 +151,8 @@ export function AccountMenu({ user, showModulesLink = false }: { user: SessionUs
   return (
     <header className="sticky top-0 z-30 flex items-center justify-between gap-3 border-b border-line bg-void-deep/95 px-[clamp(24px,5vw,72px)] py-3 max-sm:px-4">
       {showModulesLink ? (
-        <NavLink to="/admin/modules" className="text-sm text-muted no-underline hover:text-white">
-          All modules
+        <NavLink to="/admin/modules" className={secondaryButtonClass('inline-flex items-center no-underline')}>
+          Change module
         </NavLink>
       ) : <span />}
       <div ref={rootRef} className="relative">
@@ -142,7 +178,7 @@ export function AccountMenu({ user, showModulesLink = false }: { user: SessionUs
             <div className="px-3 py-2">
               <p className="m-0 text-[11px] tracking-[0.14em] text-faint uppercase">Signed in</p>
               <p className="mt-1 mb-0 text-sm font-semibold text-white">{user.displayName}</p>
-              <p className="mt-1 mb-0 text-xs text-muted">{user.staffCode || user.email}</p>
+              {showIdentity && <p className="mt-1 mb-0 text-xs text-muted">{identity}</p>}
               <p className="mt-1 mb-0 text-xs text-faint">{role}</p>
             </div>
             <div className="my-1 border-t border-line" />
@@ -161,6 +197,15 @@ export function AccountMenu({ user, showModulesLink = false }: { user: SessionUs
   );
 }
 
+function moduleIdForPath(pathname: string, access: MenuAccess[]): string | null {
+  const path = pathname.replace(/\/$/, '') || '/admin';
+  if (path === '/admin' || path === '/admin/modules') return null;
+  const match = access
+    .filter((menu) => menu.url === path || path.startsWith(`${menu.url}/`))
+    .sort((left, right) => right.url.length - left.url.length)[0];
+  return match?.moduleId ?? null;
+}
+
 function canOpenAdminPath(pathname: string, access: MenuAccess[]): boolean {
   const path = pathname.replace(/\/$/, '') || '/admin';
   if (path === '/admin' || path === '/admin/modules') return true;
@@ -168,6 +213,13 @@ function canOpenAdminPath(pathname: string, access: MenuAccess[]): boolean {
     .filter((menu) => menu.url === path || path.startsWith(`${menu.url}/`))
     .sort((left, right) => right.url.length - left.url.length)[0];
   return menuGrants(match).canOpen;
+}
+
+function firstGrantedMenuUrl(moduleId: string, access: MenuAccess[]): string | null {
+  return access
+    .filter((menu) => menu.moduleId === moduleId && menu.url !== '/admin/modules' && menuGrants(menu).canOpen)
+    .sort((left, right) => left.priority - right.priority || left.label.localeCompare(right.label))[0]
+    ?.url ?? null;
 }
 
 function navLinkClass(isActive: boolean) {

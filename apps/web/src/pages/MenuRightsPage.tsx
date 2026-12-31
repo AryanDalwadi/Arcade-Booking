@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import type { Menu, UserGroup, UserRole } from '@arcade/contracts';
+import { useEffect, useMemo, useState } from 'react';
+import type { GroupModules, Menu, UserGroup } from '@arcade/contracts';
 import { api } from '../api';
 import { FilterBar, FilterSelect } from '../components/FilterBar';
 import {
@@ -13,7 +13,7 @@ import {
   toolbarPrimaryButtonClass,
 } from '../components/ui';
 import { buildMenuTree, descendantIds, type MenuNode } from '../features/menuTree';
-import { fetchMenuRights, fetchMenus, saveMenuRights } from '../features/menusSlice';
+import { fetchMenus } from '../features/menusSlice';
 import { useAppDispatch, useAppSelector } from '../store';
 
 type Flags = {
@@ -50,48 +50,76 @@ const actionColumns = [
 
 export function MenuRightsPage() {
   const dispatch = useAppDispatch();
-  const { menus, menusStatus, menusError, rightsStatus, rightsError, saveStatus, saveError } =
-    useAppSelector((state) => state.menus);
-  const [role, setRole] = useState<UserRole>('ADMIN');
+  const { menusStatus, menusError } = useAppSelector((state) => state.menus);
   const [groupId, setGroupId] = useState('');
   const [groups, setGroups] = useState<UserGroup[]>([]);
-  const [loadedRole, setLoadedRole] = useState<UserRole | null>(null);
+  const [loadedGroupId, setLoadedGroupId] = useState<string | null>(null);
+  const [visibleMenus, setVisibleMenus] = useState<Menu[]>([]);
   const [draft, setDraft] = useState<Record<string, Flags>>({});
   const [openIds, setOpenIds] = useState<string[]>([]);
+  const [loadStatus, setLoadStatus] = useState<'idle' | 'loading' | 'failed'>('idle');
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [saveStatus, setSaveStatus] = useState<'idle' | 'loading' | 'failed'>('idle');
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [emptyReason, setEmptyReason] = useState<string | null>(null);
 
-  const tree = useMemo(() => buildMenuTree(menus), [menus]);
+  const tree = useMemo(() => buildMenuTree(visibleMenus), [visibleMenus]);
+  const staffGroups = groups.filter((group) => group.name !== 'CUSTOMER');
+
+  useEffect(() => {
+    void api<{ success: true; data: UserGroup[] }>('/api/identity/user-groups')
+      .then((body) => setGroups(body.data))
+      .catch(() => setGroups([]));
+  }, []);
 
   async function load() {
+    if (!groupId) return;
     setSuccessMessage(null);
-    const groupList = await api<{ success: true; data: UserGroup[] }>('/api/identity/user-groups');
-    setGroups(groupList.data);
-    const [menuList, matrix] = await Promise.all([
-      dispatch(fetchMenus()).unwrap(),
-      groupId
-        ? api<{ success: true; data: { rights: Array<{ menuId: string } & Flags> } }>(`/api/identity/group-menu-rights?groupId=${groupId}`).then((body) => body.data)
-        : dispatch(fetchMenuRights(role)).unwrap(),
-    ]);
-    const next: Record<string, Flags> = {};
-    for (const menu of menuList) {
-      const saved = matrix.rights.find((right) => right.menuId === menu.id);
-      next[menu.id] = saved
-        ? {
-          canAll: saved.canAll,
-          canAdd: saved.canAdd,
-          canDelete: saved.canDelete,
-          canEdit: saved.canEdit,
-          canDetails: saved.canDetails,
-        }
-        : emptyFlags();
+    setLoadStatus('loading');
+    setLoadError(null);
+    setEmptyReason(null);
+    try {
+      const groupList = await api<{ success: true; data: UserGroup[] }>('/api/identity/user-groups');
+      setGroups(groupList.data);
+      const [menuList, matrix, assigned] = await Promise.all([
+        dispatch(fetchMenus()).unwrap(),
+        api<{ success: true; data: { rights: Array<{ menuId: string } & Flags> } }>(`/api/identity/group-menu-rights?groupId=${groupId}`).then((body) => body.data),
+        api<{ success: true; data: GroupModules }>(`/api/identity/user-groups/${groupId}/modules`).then((body) => body.data),
+      ]);
+      const allowedModules = new Set(assigned.moduleIds);
+      const nextMenus = menuList.filter((menu) => !menu.moduleId || allowedModules.has(menu.moduleId));
+      const next: Record<string, Flags> = {};
+      for (const menu of nextMenus) {
+        const saved = matrix.rights.find((right) => right.menuId === menu.id);
+        next[menu.id] = saved
+          ? {
+            canAll: saved.canAll,
+            canAdd: saved.canAdd,
+            canDelete: saved.canDelete,
+            canEdit: saved.canEdit,
+            canDetails: saved.canDetails,
+          }
+          : emptyFlags();
+      }
+      setVisibleMenus(nextMenus);
+      setDraft(next);
+      setLoadedGroupId(groupId);
+      setOpenIds(nextMenus.map((menu) => menu.id));
+      setLoadStatus('idle');
+      if (assigned.moduleIds.length === 0) {
+        setEmptyReason('Assign modules to this group before granting menus.');
+      } else if (nextMenus.length === 0) {
+        setEmptyReason('No menus belong to the modules assigned to this group.');
+      }
+    } catch (caught) {
+      setLoadStatus('failed');
+      setLoadError(caught instanceof Error ? caught.message : 'Could not load menu rights');
     }
-    setDraft(next);
-    setLoadedRole(role);
-    setOpenIds(menuList.map((menu) => menu.id));
   }
 
   function branchIds(id: string) {
-    return [id, ...descendantIds(id, menus)];
+    return [id, ...descendantIds(id, visibleMenus)];
   }
 
   function fullyGranted(id: string) {
@@ -122,40 +150,40 @@ export function MenuRightsPage() {
   }
 
   async function save() {
-    if (!loadedRole && !groupId) return;
+    if (!loadedGroupId) return;
+    setSaveStatus('loading');
+    setSaveError(null);
     try {
-      if (groupId) {
-        await api('/api/identity/group-menu-rights', {
-          method: 'PUT',
-          body: JSON.stringify({
-            groupId,
-            rights: menus.map((menu) => ({ menuId: menu.id, ...(draft[menu.id] ?? emptyFlags()) })),
-          }),
-        });
-        setSuccessMessage('Menu rights saved for the selected group.');
-        return;
-      }
-      await dispatch(saveMenuRights({
-        role: loadedRole!,
-        rights: menus.map((menu) => ({ menuId: menu.id, ...(draft[menu.id] ?? emptyFlags()) })),
-      })).unwrap();
-      setSuccessMessage(`Menu rights saved for ${loadedRole}.`);
-    } catch {
-      // saveError is rendered from Redux.
+      await api('/api/identity/group-menu-rights', {
+        method: 'PUT',
+        body: JSON.stringify({
+          groupId: loadedGroupId,
+          rights: visibleMenus.map((menu) => ({ menuId: menu.id, ...(draft[menu.id] ?? emptyFlags()) })),
+        }),
+      });
+      setSaveStatus('idle');
+      setSuccessMessage('Menu rights saved for the selected group.');
+    } catch (caught) {
+      setSaveStatus('failed');
+      setSaveError(caught instanceof Error ? caught.message : 'Could not save menu rights');
     }
   }
+
+  const loadedGroupName = staffGroups.find((group) => group.id === loadedGroupId)?.name
+    ?? groups.find((group) => group.id === loadedGroupId)?.name
+    ?? 'the selected group';
 
   return (
     <>
       <PageTitle
         eyebrow="ACCESS"
         title="Menu Rights"
-        action={loadedRole ? (
+        action={loadedGroupId ? (
           <button
             type="button"
             className={toolbarPrimaryButtonClass('px-5')}
             onClick={() => void save()}
-            disabled={saveStatus === 'loading' || loadedRole !== role}
+            disabled={saveStatus === 'loading' || loadedGroupId !== groupId}
           >
             {saveStatus === 'loading' ? 'Saving…' : 'Save rights'}
           </button>
@@ -163,36 +191,20 @@ export function MenuRightsPage() {
       />
 
       <FilterBar>
-        <div className="flex flex-wrap items-end gap-4">
-          <div className="min-w-[220px] flex-1">
-            <FilterSelect
-              label="User Role"
-              value={role}
-              onChange={(value) => { setRole(value as UserRole); setGroupId(''); }}
-              options={[
-                { value: 'ADMIN', label: 'Admin' },
-                { value: 'STAFF', label: 'Staff' },
-                { value: 'CUSTOMER', label: 'Customer' },
-              ]}
-            />
-          </div>
-          <div className="min-w-[220px] flex-1">
-            <FilterSelect
-              label="User Group"
-              value={groupId}
-              onChange={setGroupId}
-              options={[{ value: '', label: 'Role rights' }, ...groups.map((group) => ({ value: group.id, label: group.name }))]}
-            />
-          </div>
-          <button
-            type="button"
-            className={primaryButtonClass('!w-auto px-5')}
-            onClick={() => void load().catch(() => undefined)}
-            disabled={menusStatus === 'loading' || rightsStatus === 'loading'}
-          >
-            {menusStatus === 'loading' || rightsStatus === 'loading' ? 'Loading…' : 'Get Data'}
-          </button>
-        </div>
+        <FilterSelect
+          label="User Group"
+          value={groupId}
+          onChange={setGroupId}
+          options={[{ value: '', label: 'Select a group' }, ...staffGroups.map((group) => ({ value: group.id, label: group.name }))]}
+        />
+        <button
+          type="button"
+          className={primaryButtonClass()}
+          onClick={() => void load()}
+          disabled={!groupId || menusStatus === 'loading' || loadStatus === 'loading'}
+        >
+          {menusStatus === 'loading' || loadStatus === 'loading' ? 'Loading…' : 'Get Data'}
+        </button>
       </FilterBar>
 
       {successMessage && (
@@ -201,15 +213,15 @@ export function MenuRightsPage() {
           <button type="button" className={`${textButtonClass} ml-2`} onClick={() => setSuccessMessage(null)}>Dismiss</button>
         </ResourceMessage>
       )}
-      {(menusStatus === 'failed' || rightsStatus === 'failed') && (
+      {(menusStatus === 'failed' || loadStatus === 'failed') && (
         <ResourceMessage kind="error">
-          {menusError || rightsError}{' '}
-          <button type="button" className={textButtonClass} onClick={() => void load().catch(() => undefined)}>Retry</button>
+          {menusError || loadError}{' '}
+          <button type="button" className={textButtonClass} onClick={() => void load()}>Retry</button>
         </ResourceMessage>
       )}
       {saveError && <div className={errorClass} role="alert">{saveError}</div>}
 
-      {loadedRole && (
+      {loadedGroupId && (
         <section className="overflow-hidden rounded-lg border border-line bg-panel">
           <div className="flex items-center gap-3 border-b border-line px-4 py-3 text-[10px] font-semibold uppercase tracking-[0.12em] text-faint">
             <span className="w-5" />
@@ -218,7 +230,8 @@ export function MenuRightsPage() {
               {actionColumns.map(([, label]) => <span key={label}>{label}</span>)}
             </span>
           </div>
-          {tree.length === 0 && <ResourceMessage kind="empty">No menus have been created.</ResourceMessage>}
+          {emptyReason && <ResourceMessage kind="empty">{emptyReason}</ResourceMessage>}
+          {!emptyReason && tree.length === 0 && <ResourceMessage kind="empty">No menus have been created.</ResourceMessage>}
           {tree.map((node) => (
             <RightsNode
               key={node.id}
@@ -234,11 +247,11 @@ export function MenuRightsPage() {
           ))}
         </section>
       )}
-      {loadedRole && loadedRole !== role && (
-        <p className="mt-3 text-xs text-muted">Get Data again before saving. The open matrix is still for {loadedRole}.</p>
+      {loadedGroupId && loadedGroupId !== groupId && (
+        <p className="mt-3 text-xs text-muted">Get Data again before saving. The open matrix is still for {loadedGroupName}.</p>
       )}
-      {!loadedRole && menusStatus !== 'loading' && (
-        <ResourceMessage kind="empty">Choose a role and click Get Data to edit its menu rights.</ResourceMessage>
+      {!loadedGroupId && loadStatus !== 'loading' && (
+        <ResourceMessage kind="empty">Choose a user group and click Get Data to edit its menu rights.</ResourceMessage>
       )}
     </>
   );

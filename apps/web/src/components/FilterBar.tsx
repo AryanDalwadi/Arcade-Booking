@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { fieldClass, inputClass, panelClass, Select } from './ui';
+import { cx, fieldClass, inputClass, Select } from './ui';
 
 type SelectOption = { value: string; label: string };
 
@@ -9,7 +9,7 @@ export function FilterBar({
   children?: ReactNode;
 }) {
   return (
-    <section className={`${panelClass} mb-5 grid gap-4 max-sm:grid-cols-1`}>
+    <section className="mb-4 flex flex-wrap items-end gap-3 rounded-lg border border-line bg-panel p-3 shadow-[0_0_0_1px_#8b5cf614]">
       {children}
     </section>
   );
@@ -18,12 +18,14 @@ export function FilterBar({
 export function FilterField({
   label,
   children,
+  wide = false,
 }: {
   label: string;
   children: ReactNode;
+  wide?: boolean;
 }) {
   return (
-    <label className={fieldClass}>
+    <label className={cx(fieldClass, wide ? 'min-w-[14rem] flex-[1_1_14rem] max-w-xs' : 'w-[11.5rem] max-w-full')}>
       {label}
       {children}
     </label>
@@ -35,14 +37,16 @@ export function FilterTextInput({
   value,
   onChange,
   placeholder,
+  wide = false,
 }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
+  wide?: boolean;
 }) {
   return (
-    <FilterField label={label}>
+    <FilterField label={label} wide={wide}>
       <input
         className={inputClass}
         value={value}
@@ -58,14 +62,16 @@ export function FilterSelect({
   value,
   onChange,
   options,
+  wide = false,
 }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
   options: SelectOption[];
+  wide?: boolean;
 }) {
   return (
-    <FilterField label={label}>
+    <FilterField label={label} wide={wide}>
       <Select value={value} onChange={(event) => onChange(event.target.value)}>
         {options.map((option) => (
           <option key={option.value} value={option.value}>{option.label}</option>

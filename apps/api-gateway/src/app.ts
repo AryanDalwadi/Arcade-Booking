@@ -87,7 +87,10 @@ export function createApp(
       : adminOnly(request, response, next));
   app.use('/api/identity/menus', staffOrAdmin);
   app.use('/api/identity/menu-rights', staffOrAdmin);
-  app.use('/api/identity/modules', staffOrAdmin);
+  app.use('/api/identity/modules', (request, response, next) =>
+    request.method === 'GET'
+      ? staffOrAdmin(request, response, next)
+      : adminOnly(request, response, next));
   app.use('/api/identity/group-menu-rights', staffOrAdmin);
   app.use('/api/identity/internal', (_request, response) => {
     response.status(404).json({ success: false, message: 'Route not found', code: 'NOT_FOUND' });

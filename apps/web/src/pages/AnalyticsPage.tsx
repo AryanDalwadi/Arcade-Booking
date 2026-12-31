@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { api } from '../api';
 import { excelBlob, type ExcelSheet } from '../analyticsExcel';
+import { FilterBar, FilterField, FilterSelect } from '../components/FilterBar';
 import { Modal } from '../components/Modal';
 import { TableFooter } from '../components/TableFooter';
 import {
@@ -314,85 +315,91 @@ export function AnalyticsPage() {
           </button>
         )}
       />
-      <p className="mb-5 max-w-3xl text-sm leading-6 text-muted">
+      <p className="mb-3 max-w-4xl text-sm leading-5 text-muted">
         Revenue uses payment capture dates. Booking volume, cancellations, average booking value, packages, utilization, and peak hours use visit start times. GST collected from customers is inside cash and is not arcade revenue.
       </p>
-      <div className="mb-5 grid gap-3 md:grid-cols-4">
-        <label className={fieldClass}>
-          Period
-          <Select value={preset} onChange={(event) => setPreset(event.target.value as Preset)}>
-            <option value="today">Today</option>
-            <option value="yesterday">Yesterday</option>
-            <option value="last7">Last 7 days</option>
-            <option value="last30">Last 30 days</option>
-            <option value="week">This week</option>
-            <option value="month">This month</option>
-            <option value="previousMonth">Previous month</option>
-            <option value="year">This year</option>
-            <option value="custom">Custom</option>
-          </Select>
-        </label>
-        <label className={fieldClass}>
-          Grain
-          <Select value={grain} onChange={(event) => setGrain(event.target.value as Grain)}>
-            <option value="day">Day</option>
-            <option value="week">Week</option>
-            <option value="month">Month</option>
-            <option value="year">Year</option>
-          </Select>
-        </label>
-        <label className={fieldClass}>
-          Venue
-          <Select value={venueId} onChange={(event) => setVenueId(event.target.value)}>
-            <option value="">All venues</option>
-            {venues.map((venue) => <option key={venue.id} value={venue.id}>{venue.name}</option>)}
-          </Select>
-        </label>
-        <label className={fieldClass}>
-          Booking type
-          <Select value={kind} onChange={(event) => setKind(event.target.value)}>
-            <option value="">All</option>
-            <option value="PARTY">Party</option>
-            <option value="MACHINE">Machine</option>
-          </Select>
-        </label>
-        <label className={fieldClass}>
-          Booking status
-          <Select value={bookingStatus} onChange={(event) => setBookingStatus(event.target.value)}>
-            <option value="">All</option>
-            <option value="CONFIRMED">Confirmed</option>
-            <option value="COMPLETED">Completed</option>
-            <option value="CANCELLED">Cancelled</option>
-            <option value="PENDING_PAYMENT">Pending payment</option>
-            <option value="PAYMENT_FAILED">Payment failed</option>
-            <option value="EXPIRED">Expired</option>
-          </Select>
-        </label>
-        <label className={fieldClass}>
-          Payment status
-          <Select value={paymentStatus} onChange={(event) => setPaymentStatus(event.target.value)}>
-            <option value="">All</option>
-            <option value="COMPLETED">Completed</option>
-            <option value="PENDING">Pending</option>
-            <option value="FAILED">Failed</option>
-          </Select>
-        </label>
+      <FilterBar>
+        <FilterSelect
+          label="Period"
+          value={preset}
+          onChange={(value) => setPreset(value as Preset)}
+          options={[
+            { value: 'today', label: 'Today' },
+            { value: 'yesterday', label: 'Yesterday' },
+            { value: 'last7', label: 'Last 7 days' },
+            { value: 'last30', label: 'Last 30 days' },
+            { value: 'week', label: 'This week' },
+            { value: 'month', label: 'This month' },
+            { value: 'previousMonth', label: 'Previous month' },
+            { value: 'year', label: 'This year' },
+            { value: 'custom', label: 'Custom' },
+          ]}
+        />
+        <FilterSelect
+          label="Grain"
+          value={grain}
+          onChange={(value) => setGrain(value as Grain)}
+          options={[
+            { value: 'day', label: 'Day' },
+            { value: 'week', label: 'Week' },
+            { value: 'month', label: 'Month' },
+            { value: 'year', label: 'Year' },
+          ]}
+        />
+        <FilterSelect
+          label="Venue"
+          value={venueId}
+          onChange={setVenueId}
+          wide
+          options={[{ value: '', label: 'All venues' }, ...venues.map((venue) => ({ value: venue.id, label: venue.name }))]}
+        />
+        <FilterSelect
+          label="Booking type"
+          value={kind}
+          onChange={setKind}
+          options={[
+            { value: '', label: 'All' },
+            { value: 'PARTY', label: 'Party' },
+            { value: 'MACHINE', label: 'Machine' },
+          ]}
+        />
+        <FilterSelect
+          label="Booking status"
+          value={bookingStatus}
+          onChange={setBookingStatus}
+          options={[
+            { value: '', label: 'All' },
+            { value: 'CONFIRMED', label: 'Confirmed' },
+            { value: 'COMPLETED', label: 'Completed' },
+            { value: 'CANCELLED', label: 'Cancelled' },
+            { value: 'PENDING_PAYMENT', label: 'Pending payment' },
+            { value: 'PAYMENT_FAILED', label: 'Payment failed' },
+            { value: 'EXPIRED', label: 'Expired' },
+          ]}
+        />
+        <FilterSelect
+          label="Payment status"
+          value={paymentStatus}
+          onChange={setPaymentStatus}
+          options={[
+            { value: '', label: 'All' },
+            { value: 'COMPLETED', label: 'Completed' },
+            { value: 'PENDING', label: 'Pending' },
+            { value: 'FAILED', label: 'Failed' },
+          ]}
+        />
         {preset === 'custom' && (
           <>
-            <label className={fieldClass}>
-              From
+            <FilterField label="From">
               <input className={inputClass} type="date" value={from} onChange={(event) => setFrom(event.target.value)} />
-            </label>
-            <label className={fieldClass}>
-              To
+            </FilterField>
+            <FilterField label="To">
               <input className={inputClass} type="date" value={to} onChange={(event) => setTo(event.target.value)} />
-            </label>
+            </FilterField>
           </>
         )}
-        <div className="flex items-end">
-          <button type="button" className={secondaryButtonClass()} onClick={resetFilters}>Reset filters</button>
-        </div>
-      </div>
+        <button type="button" className={secondaryButtonClass()} onClick={resetFilters}>Reset filters</button>
+      </FilterBar>
       {downloadError && <ResourceMessage kind="error">{downloadError}</ResourceMessage>}
       {status === 'loading' && <ResourceMessage kind="loading">Loading analytics…</ResourceMessage>}
       {status === 'failed' && <ResourceMessage kind="error">{error}</ResourceMessage>}
@@ -842,10 +849,13 @@ function RecordModal({
 
   return (
     <Modal open={drilldown !== null} wider title={drilldown?.title ?? 'Bookings'} subtitle="Latest visits first. The total is for every matching booking, not only this page." onClose={onClose} footer={<button type="button" className={secondaryButtonClass()} onClick={onClose}>Close</button>}>
-      <label className={`${fieldClass} mb-4`}>
-        Booking number
-        <input className={inputClass} value={bookingNumber} onChange={(event) => { setBookingNumber(event.target.value); setPage(1); }} />
-      </label>
+      <div className="mb-3">
+        <FilterBar>
+          <FilterField label="Booking number" wide>
+            <input className={inputClass} value={bookingNumber} onChange={(event) => { setBookingNumber(event.target.value); setPage(1); }} />
+          </FilterField>
+        </FilterBar>
+      </div>
       {loadState === 'loading' && <ResourceMessage kind="loading">Loading bookings…</ResourceMessage>}
       {loadState === 'failed' && <ResourceMessage kind="error">{loadError}</ResourceMessage>}
       {loadState === 'ready' && data && data.totalRows === 0 && <ResourceMessage kind="empty">No bookings for this card in the selected period.</ResourceMessage>}

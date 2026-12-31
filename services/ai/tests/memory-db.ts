@@ -8,6 +8,7 @@ type Conversation = {
   session_id: string | null;
   title: string;
   status: 'ACTIVE' | 'ARCHIVED';
+  booking_draft: Record<string, unknown>;
   created_at: Date;
   updated_at: Date;
 };
@@ -57,6 +58,7 @@ export function createMemoryDb() {
         session_id: (values[1] as string | null) ?? null,
         title: String(values[2]),
         status: 'ACTIVE',
+        booking_draft: {},
         created_at: now,
         updated_at: now,
       };
@@ -92,6 +94,14 @@ export function createMemoryDb() {
     if (text.includes('SET title=')) {
       const row = conversations.find((item) => item.id === values[0]);
       if (row) row.title = String(values[1]);
+      return { rows: [], rowCount: row ? 1 : 0 };
+    }
+    if (text.includes('SET booking_draft=')) {
+      const row = conversations.find((item) => item.id === values[0]);
+      if (row) {
+        row.booking_draft = typeof values[1] === 'string' ? JSON.parse(String(values[1])) as Record<string, unknown> : (values[1] as Record<string, unknown>) ?? {};
+        row.updated_at = new Date();
+      }
       return { rows: [], rowCount: row ? 1 : 0 };
     }
     if (text.includes('SET updated_at=now() WHERE id=')) {

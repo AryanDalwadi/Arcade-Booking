@@ -42,7 +42,10 @@ function mockGateway() {
 }
 
 describe('protected routing and sessions', () => {
-  beforeEach(mockGateway);
+  beforeEach(() => {
+    sessionStorage.clear();
+    mockGateway();
+  });
 
   it('redirects an anonymous visitor to login', async () => {
     renderApp('/app/catalog');
@@ -283,9 +286,11 @@ function adminMenuAccess() {
   ].map(([url, label], index) => ({
     id: `a1000000-0000-4000-8000-00000000000${index + 1}`,
     parentId: null,
+    moduleId: null,
     label,
     icon: '•',
     url,
+    description: label,
     priority: index + 1,
     active: true,
     expandable: false,

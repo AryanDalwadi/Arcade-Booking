@@ -68,14 +68,14 @@ export function BookingRulesPage() {
   return (
     <>
       <PageTitle eyebrow="CELEBRATIONS" title="Booking rules" />
-      <p className="mb-5 max-w-3xl text-sm leading-6 text-muted">
+      <p className="mb-3 max-w-5xl text-sm leading-5 text-muted">
         These rules drive the customer checkout. The hold is the countdown shown after the guest reviews the party. The refund text is what the customer reads beside Process payment. The cancellation window, mode, and fee are what the server uses.
       </p>
       {status === 'loading' && <ResourceMessage kind="loading">Loading booking rules…</ResourceMessage>}
       {status === 'failed' && !rules.refundPolicy && <ResourceMessage kind="error">{error}</ResourceMessage>}
       {status === 'ready' && (
-        <form className="grid max-w-3xl gap-4" onSubmit={onSubmit(save)}>
-          <div className="grid gap-4 sm:grid-cols-2">
+        <form className="grid gap-3 rounded-lg border border-line bg-panel p-4" onSubmit={onSubmit(save)}>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <label className={fieldClass}>
               Hold (minutes) *
               <input className={inputClass} type="number" min={1} max={120} value={rules.holdMinutes} onChange={(event) => setRules({ ...rules, holdMinutes: event.target.valueAsNumber })} required />
@@ -103,8 +103,8 @@ export function BookingRulesPage() {
             <label className={fieldClass}>
               Cancellation *
               <select className={inputClass} value={rules.cancellationMode} onChange={(event) => setRules({ ...rules, cancellationMode: event.target.value === 'APPROVAL' ? 'APPROVAL' : 'AUTO' })}>
-                <option value="AUTO">Automatic inside the window</option>
-                <option value="APPROVAL">Staff approval inside the window</option>
+                <option value="AUTO">Automatic</option>
+                <option value="APPROVAL">Staff approval</option>
               </select>
             </label>
             <label className={fieldClass}>
@@ -115,14 +115,16 @@ export function BookingRulesPage() {
           <p className="m-0 text-sm text-muted">0 means the customer can cancel until the visit starts. A fee of 0 refunds the full amount paid inside the window. After the window, customers cannot cancel. Staff still can, and that refund is zero unless they enter an amount.</p>
           <label className={fieldClass}>
             Refund policy *
-            <textarea className={inputClass} rows={6} value={rules.refundPolicy} onChange={(event) => setRules({ ...rules, refundPolicy: event.target.value })} required />
+            <textarea className={inputClass} rows={3} value={rules.refundPolicy} onChange={(event) => setRules({ ...rules, refundPolicy: event.target.value })} required />
           </label>
           <FormError message={error} />
           {saved && <p className="m-0 text-sm text-mint">Booking rules saved.</p>}
           {canEdit && (
-            <button type="submit" className={toolbarPrimaryButtonClass('px-5')} disabled={saving}>
-              {saving ? 'Saving…' : 'Save rules'}
-            </button>
+            <div className="flex justify-end">
+              <button type="submit" className={toolbarPrimaryButtonClass('px-5')} disabled={saving}>
+                {saving ? 'Saving…' : 'Save rules'}
+              </button>
+            </div>
           )}
         </form>
       )}

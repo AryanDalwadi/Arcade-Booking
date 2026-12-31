@@ -14,15 +14,17 @@ import { Postgres } from '../adapters/postgres';
 
 const MENUS_SCREEN = '/admin/menus';
 const RIGHTS_SCREEN = '/admin/menu-rights';
-const MENU_COLUMNS = 'id, parent_id, label, icon, url, priority, active, expandable, sys_admin, created_at';
+const MENU_COLUMNS = 'id, parent_id, module_id, label, icon, url, description, priority, active, expandable, sys_admin, created_at';
 
 type MenuAction = 'add' | 'delete' | 'edit' | 'details';
 type MenuRow = {
   id: string;
   parent_id: string | null;
+  module_id: string | null;
   label: string;
   icon: string;
   url: string;
+  description: string;
   priority: number;
   active: boolean;
   expandable: boolean;
@@ -69,10 +71,12 @@ export function menuRoutes(db: Postgres): Router {
     const context = readAuthContext(req);
     if (!context) return unauthorized(res);
     const menus = await loadMenus(db, true);
-    const rights = await loadRights(db, [...context.roles]);
     const groupRights = await loadGroupRights(db, context.subject);
-    const visible = resolveAccess(menus, rights, context.roles, groupRights);
-    return res.json({ success: true, data: visible.map(publicAccess) });
+    const visible = resolveAccess(menus, context.roles, groupRights);
+    const scoped = context.roles.has('ADMIN')
+      ? visible
+      : await filterByAssignedModules(db, context.subject, visible);
+    return res.json({ success: true, data: scoped.map(publicAccess) });
   });
 
   router.get('/menus', requireAuth, async (req, res) => {
@@ -87,15 +91,19 @@ export function menuRoutes(db: Postgres): Router {
     const parentId = input.parentId ?? null;
     const parentError = await validateParent(db, parentId, null);
     if (parentError) return res.status(parentError.status).json(parentError.body);
+    const moduleError = await validateModule(db, input.moduleId, parentId);
+    if (moduleError) return res.status(moduleError.status).json(moduleError.body);
     const result = await db.query<MenuRow>(
-      `INSERT INTO menus(parent_id, label, icon, url, priority, active, expandable, sys_admin)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+      `INSERT INTO menus(parent_id, module_id, label, icon, url, description, priority, active, expandable, sys_admin)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
        RETURNING ${MENU_COLUMNS}`,
       [
         parentId,
+        input.moduleId,
         input.label,
         input.icon,
         input.url,
+        input.description ?? input.label,
         input.priority,
         input.active ?? true,
         parentId ? false : input.expandable ?? false,
@@ -120,6 +128,11 @@ export function menuRoutes(db: Postgres): Router {
     const nextParent = input.parentId === undefined ? existing.parent_id : input.parentId;
     const parentError = await validateParent(db, nextParent, id);
     if (parentError) return res.status(parentError.status).json(parentError.body);
+    const nextModuleId = input.moduleId === undefined ? existing.module_id : input.moduleId;
+    if (nextModuleId) {
+      const moduleError = await validateModule(db, nextModuleId, nextParent);
+      if (moduleError) return res.status(moduleError.status).json(moduleError.body);
+    }
     const nextExpandable = nextParent ? false : input.expandable ?? existing.expandable;
     if (!nextParent && !nextExpandable) {
       const children = await db.query('SELECT 1 FROM menus WHERE parent_id = $1 LIMIT 1', [id]);
@@ -133,16 +146,18 @@ export function menuRoutes(db: Postgres): Router {
     }
     const result = await db.query<MenuRow>(
       `UPDATE menus
-       SET parent_id = $2, label = $3, icon = $4, url = $5, priority = $6,
-           active = $7, expandable = $8, sys_admin = $9
+       SET parent_id = $2, module_id = $3, label = $4, icon = $5, url = $6, description = $7, priority = $8,
+           active = $9, expandable = $10, sys_admin = $11
        WHERE id = $1
        RETURNING ${MENU_COLUMNS}`,
       [
         id,
         nextParent,
+        nextModuleId,
         input.label ?? existing.label,
         input.icon ?? existing.icon,
         input.url ?? existing.url,
+        input.description ?? existing.description,
         input.priority ?? existing.priority,
         input.active ?? existing.active,
         nextExpandable,
@@ -152,6 +167,17 @@ export function menuRoutes(db: Postgres): Router {
     const updated = result.rows[0];
     if (!updated) {
       return res.status(404).json({ success: false, message: 'Menu was not found', code: 'MENU_NOT_FOUND' });
+    }
+    if (nextModuleId && nextModuleId !== existing.module_id) {
+      await db.query(
+        `WITH RECURSIVE tree AS (
+           SELECT id FROM menus WHERE parent_id = $1
+           UNION ALL
+           SELECT m.id FROM menus m INNER JOIN tree t ON m.parent_id = t.id
+         )
+         UPDATE menus SET module_id = $2 WHERE id IN (SELECT id FROM tree)`,
+        [id, nextModuleId],
+      );
     }
     return res.json({ success: true, data: publicMenu(updated) });
   });
@@ -308,16 +334,6 @@ async function loadMenu(db: Postgres, id: string): Promise<MenuRow | null> {
   return result.rows[0] ?? null;
 }
 
-async function loadRights(db: Postgres, roles: string[]): Promise<RightRow[]> {
-  if (roles.length === 0) return [];
-  const result = await db.query<RightRow>(
-    `SELECT menu_id, role, can_all, can_add, can_delete, can_edit, can_details
-     FROM menu_rights WHERE role = ANY($1::text[])`,
-    [roles],
-  );
-  return result.rows;
-}
-
 async function loadGroupRights(db: Postgres, userId: string): Promise<RightRow[]> {
   const result = await db.query<RightRow>(
     `SELECT gmr.menu_id, 'STAFF'::text AS role, gmr.can_all, gmr.can_add, gmr.can_delete, gmr.can_edit, gmr.can_details
@@ -339,9 +355,47 @@ async function allowScreen(db: Postgres, req: Request, url: string, action: Menu
   const menu = screen.rows[0];
   if (!menu) return context.roles.has('ADMIN');
   if (context.roles.has('ADMIN') && menu.sys_admin) return true;
-  const rights = await loadRights(db, [...context.roles]);
   const groupRights = await loadGroupRights(db, context.subject);
-  return [...rights, ...groupRights].some((right) => right.menu_id === menu.id && grants(flagsFromRow(right), action));
+  return groupRights.some((right) => right.menu_id === menu.id && grants(flagsFromRow(right), action));
+}
+
+async function validateModule(db: Postgres, moduleId: string, parentId: string | null) {
+  const found = await db.query('SELECT 1 FROM app_modules WHERE id = $1', [moduleId]);
+  if (!found.rowCount) {
+    return {
+      status: 400,
+      body: { success: false, message: 'Module was not found', code: 'MODULE_NOT_FOUND' },
+    };
+  }
+  if (!parentId) return null;
+  const parent = await loadMenu(db, parentId);
+  if (parent?.module_id && parent.module_id !== moduleId) {
+    return {
+      status: 400,
+      body: {
+        success: false,
+        message: 'A submenu must belong to the same module as its parent',
+        code: 'MENU_MODULE_MISMATCH',
+      },
+    };
+  }
+  return null;
+}
+
+async function filterByAssignedModules(
+  db: Postgres,
+  userId: string,
+  visible: Array<{ menu: MenuRow; flags: Flags }>,
+) {
+  const assigned = await db.query<{ module_id: string }>(
+    `SELECT DISTINCT gm.module_id
+     FROM user_group_modules gm
+     JOIN user_group_members ugm ON ugm.group_id = gm.group_id
+     WHERE ugm.user_id = $1`,
+    [userId],
+  );
+  const allowed = new Set(assigned.rows.map((row) => row.module_id));
+  return visible.filter((entry) => !entry.menu.module_id || allowed.has(entry.menu.module_id) || entry.menu.url === '/admin/modules');
 }
 
 async function validateParent(db: Postgres, parentId: string | null, selfId: string | null) {
@@ -385,12 +439,11 @@ async function validateParent(db: Postgres, parentId: string | null, selfId: str
 
 function resolveAccess(
   menus: MenuRow[],
-  rights: RightRow[],
   roles: ReadonlySet<UserRole>,
   groupRights: RightRow[] = [],
 ) {
   const rightsByMenu = new Map<string, RightRow[]>();
-  for (const right of [...rights, ...groupRights]) {
+  for (const right of groupRights) {
     const list = rightsByMenu.get(right.menu_id) ?? [];
     list.push(right);
     rightsByMenu.set(right.menu_id, list);
@@ -403,8 +456,6 @@ function resolveAccess(
       flags = fullFlags();
     } else {
       for (const right of rightsByMenu.get(menu.id) ?? []) {
-        if (right.role !== 'STAFF' && !roles.has(right.role)) continue;
-        if (right.role === 'STAFF' && !roles.has('STAFF') && !roles.has('ADMIN')) continue;
         flags = mergeFlags(flags, flagsFromRow(right));
       }
     }
@@ -473,14 +524,16 @@ function publicMenu(row: MenuRow) {
   return {
     id: row.id,
     parentId: row.parent_id,
+    moduleId: row.module_id ?? null,
     label: row.label,
     icon: row.icon,
     url: row.url,
+    description: row.description ?? '',
     priority: row.priority,
     active: row.active,
     expandable: row.expandable,
     sysAdmin: row.sys_admin,
-    createdAt: row.created_at.toISOString(),
+    createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : new Date(row.created_at).toISOString(),
   };
 }
 

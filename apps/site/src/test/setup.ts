@@ -7,6 +7,7 @@ installMemoryStorage();
 afterEach(() => {
   cleanup();
   localStorage.clear();
+  sessionStorage.clear();
 });
 
 function installMemoryStorage() {
@@ -21,4 +22,7 @@ function installMemoryStorage() {
     setItem(key, value) { memory.set(String(key), String(value)); },
   };
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, writable: true, value: storage });
+  if (typeof globalThis.sessionStorage?.setItem !== 'function') {
+    Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, writable: true, value: storage });
+  }
 }

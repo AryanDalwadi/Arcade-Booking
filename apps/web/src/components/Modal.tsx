@@ -50,10 +50,10 @@ export function Modal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="modal-title"
-        className={`relative z-10 flex max-h-[calc(100vh-2rem)] w-full flex-col ${wider ? 'max-w-5xl' : wide ? 'max-w-3xl' : 'max-w-lg'} rounded-lg border border-line bg-panel p-5 shadow-xl`}
+        className={`relative z-10 flex max-h-[calc(100vh-2rem)] w-full flex-col ${wider ? 'max-w-5xl' : wide ? 'max-w-3xl' : 'max-w-lg'} rounded-lg border border-line bg-panel p-4 shadow-xl`}
         onClick={(event) => event.stopPropagation()}
       >
-        <header className="mb-4 flex shrink-0 items-start justify-between gap-4">
+        <header className="mb-3 flex shrink-0 items-start justify-between gap-3">
           <div>
             <h2 id="modal-title" className="m-0 text-lg font-semibold text-white">{title}</h2>
             {subtitle && <p className="mt-1 mb-0 text-xs text-muted">{subtitle}</p>}
@@ -68,7 +68,7 @@ export function Modal({
           </button>
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto pr-1">{children}</div>
-        {footer && <footer className="mt-5 flex shrink-0 flex-wrap justify-end gap-3">{footer}</footer>}
+        {footer && <footer className="mt-4 flex shrink-0 flex-wrap justify-end gap-2">{footer}</footer>}
       </div>
     </div>
   );
