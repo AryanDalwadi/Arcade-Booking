@@ -1,19 +1,14 @@
 import { createAsyncThunk, createSlice } from '@reduxjs/toolkit';
-import type { ApiSuccess, CreateMenu, Menu, MenuAccess, MenuRight, ReplaceMenuRights, UpdateMenu, UserRole } from '@arcade/contracts';
+import type { ApiSuccess, CreateMenu, Menu, MenuAccess, UpdateMenu } from '@arcade/contracts';
 import { api } from '../api';
 import { logout } from './authSlice';
 
 type ResourceStatus = 'idle' | 'loading' | 'succeeded' | 'failed';
-type MenuRightsPayload = { role: UserRole; rights: MenuRight[] };
 
 type MenusState = {
   menus: Menu[];
   menusStatus: ResourceStatus;
   menusError: string | null;
-  rights: MenuRight[];
-  rightsRole: UserRole | null;
-  rightsStatus: ResourceStatus;
-  rightsError: string | null;
   access: MenuAccess[];
   accessStatus: ResourceStatus;
   accessError: string | null;
@@ -25,10 +20,6 @@ const initialState: MenusState = {
   menus: [],
   menusStatus: 'idle',
   menusError: null,
-  rights: [],
-  rightsRole: null,
-  rightsStatus: 'idle',
-  rightsError: null,
   access: [],
   accessStatus: 'idle',
   accessError: null,
@@ -45,14 +36,6 @@ export const fetchMenuAccess = createAsyncThunk<MenuAccess[]>('menus/fetchAccess
   const response = await api<ApiSuccess<MenuAccess[]>>('/api/identity/menus/access');
   return response.data;
 });
-
-export const fetchMenuRights = createAsyncThunk<MenuRightsPayload, UserRole>(
-  'menus/fetchRights',
-  async (role) => {
-    const response = await api<ApiSuccess<MenuRightsPayload>>(`/api/identity/menu-rights?role=${role}`);
-    return response.data;
-  },
-);
 
 export const createMenu = createAsyncThunk<Menu, CreateMenu>('menus/create', async (input) => {
   const response = await api<ApiSuccess<Menu>>('/api/identity/menus', {
@@ -77,17 +60,6 @@ export const deleteMenu = createAsyncThunk<string, string>('menus/delete', async
   await api<void>(`/api/identity/menus/${id}`, { method: 'DELETE' });
   return id;
 });
-
-export const saveMenuRights = createAsyncThunk<MenuRightsPayload, ReplaceMenuRights>(
-  'menus/saveRights',
-  async (input) => {
-    const response = await api<ApiSuccess<MenuRightsPayload>>('/api/identity/menu-rights', {
-      method: 'PUT',
-      body: JSON.stringify(input),
-    });
-    return response.data;
-  },
-);
 
 function withoutBranch(menus: Menu[], id: string): Menu[] {
   const drop = new Set<string>([id]);
@@ -138,19 +110,6 @@ const menusSlice = createSlice({
         state.accessStatus = 'failed';
         state.accessError = action.error.message ?? 'Could not load menu access';
       })
-      .addCase(fetchMenuRights.pending, (state) => {
-        state.rightsStatus = 'loading';
-        state.rightsError = null;
-      })
-      .addCase(fetchMenuRights.fulfilled, (state, action) => {
-        state.rightsStatus = 'succeeded';
-        state.rightsRole = action.payload.role;
-        state.rights = action.payload.rights;
-      })
-      .addCase(fetchMenuRights.rejected, (state, action) => {
-        state.rightsStatus = 'failed';
-        state.rightsError = action.error.message ?? 'Could not load menu rights';
-      })
       .addCase(createMenu.fulfilled, (state, action) => {
         state.saveStatus = 'succeeded';
         state.menus.unshift(action.payload);
@@ -164,17 +123,11 @@ const menusSlice = createSlice({
         state.saveStatus = 'succeeded';
         state.menus = withoutBranch(state.menus, action.payload);
       })
-      .addCase(saveMenuRights.fulfilled, (state, action) => {
-        state.saveStatus = 'succeeded';
-        state.rightsRole = action.payload.role;
-        state.rights = action.payload.rights;
-      })
       .addMatcher(
         (action) => [
           createMenu.pending.type,
           updateMenu.pending.type,
           deleteMenu.pending.type,
-          saveMenuRights.pending.type,
         ].includes(action.type),
         (state) => {
           state.saveStatus = 'loading';
@@ -187,7 +140,6 @@ const menusSlice = createSlice({
             createMenu.rejected.type,
             updateMenu.rejected.type,
             deleteMenu.rejected.type,
-            saveMenuRights.rejected.type,
           ].includes(action.type),
         (state, action) => {
           state.saveStatus = 'failed';

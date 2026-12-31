@@ -39,13 +39,17 @@ async function serve(query: Query, transaction?: Postgres['transaction']): Promi
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }
 
+const moduleId = 'b1000000-0000-4000-8000-000000000002';
+
 function menuRow(overrides: Record<string, unknown> = {}) {
   return {
     id: menuId,
     parent_id: null,
+    module_id: moduleId,
     label: 'Floor',
     icon: 'ic_floor',
     url: '/admin/floor',
+    description: 'Floor',
     priority: 0,
     active: true,
     expandable: false,
@@ -66,17 +70,20 @@ describe('menu administration', () => {
     let inserted: readonly unknown[] = [];
     const origin = await serve(async (sql, values = []) => {
       if (sql.includes('WHERE url = $1')) return { rows: [], rowCount: 0 };
+      if (sql.includes('FROM app_modules WHERE id')) return { rows: [{ id: moduleId }], rowCount: 1 };
       if (sql.includes('INSERT INTO menus')) {
         inserted = values;
         return {
           rows: [menuRow({
-            label: values[1],
-            icon: values[2],
-            url: values[3],
-            priority: values[4],
-            active: values[5],
-            expandable: values[6],
-            sys_admin: values[7],
+            module_id: values[1],
+            label: values[2],
+            icon: values[3],
+            url: values[4],
+            description: values[5],
+            priority: values[6],
+            active: values[7],
+            expandable: values[8],
+            sys_admin: values[9],
           })],
           rowCount: 1,
         };
@@ -88,17 +95,19 @@ describe('menu administration', () => {
       method: 'POST',
       headers: adminHeaders,
       body: JSON.stringify({
+        moduleId,
         label: 'Floor',
         icon: 'ic_floor',
         url: '/admin/floor',
+        description: 'Floor overview',
         priority: 4,
       }),
     });
 
     expect(response.status).toBe(201);
-    expect(inserted[5]).toBe(true);
-    expect(inserted[6]).toBe(false);
     expect(inserted[7]).toBe(true);
+    expect(inserted[8]).toBe(false);
+    expect(inserted[9]).toBe(true);
     expect(await response.json()).toMatchObject({
       data: { label: 'Floor', sysAdmin: true, expandable: false, active: true },
     });
@@ -107,6 +116,7 @@ describe('menu administration', () => {
   it('rejects a submenu unless its main menu is expandable', async () => {
     const query = vi.fn(async (sql: string) => {
       if (sql.includes('WHERE url = $1')) return { rows: [], rowCount: 0 };
+      if (sql.includes('FROM app_modules WHERE id')) return { rows: [{ id: moduleId }], rowCount: 1 };
       if (sql.includes('WITH RECURSIVE')) {
         return {
           rows: [{ id: parentId, parent_id: null, expandable: false }],
@@ -121,6 +131,7 @@ describe('menu administration', () => {
       headers: adminHeaders,
       body: JSON.stringify({
         parentId,
+        moduleId,
         label: 'Night shift',
         icon: 'ic_night',
         url: '/admin/night',
@@ -137,6 +148,10 @@ describe('menu administration', () => {
     let inserted: readonly unknown[] = [];
     const origin = await serve(async (sql, values = []) => {
       if (sql.includes('WHERE url = $1')) return { rows: [], rowCount: 0 };
+      if (sql.includes('FROM app_modules WHERE id')) return { rows: [{ id: moduleId }], rowCount: 1 };
+      if (sql.includes('FROM menus WHERE id = $1') && !sql.includes('WITH RECURSIVE')) {
+        return { rows: [menuRow({ id: parentId, parent_id: mainId, module_id: moduleId })], rowCount: 1 };
+      }
       if (sql.includes('WITH RECURSIVE')) {
         return {
           rows: [
@@ -151,9 +166,10 @@ describe('menu administration', () => {
         return {
           rows: [menuRow({
             parent_id: values[0],
-            label: values[1],
-            expandable: values[6],
-            sys_admin: values[7],
+            module_id: values[1],
+            label: values[2],
+            expandable: values[8],
+            sys_admin: values[9],
           })],
           rowCount: 1,
         };
@@ -166,6 +182,7 @@ describe('menu administration', () => {
       headers: adminHeaders,
       body: JSON.stringify({
         parentId,
+        moduleId,
         label: 'Night shift',
         icon: 'ic_night',
         url: '/admin/night',
@@ -175,7 +192,7 @@ describe('menu administration', () => {
 
     expect(response.status).toBe(201);
     expect(inserted[0]).toBe(parentId);
-    expect(inserted[6]).toBe(false);
+    expect(inserted[8]).toBe(false);
   });
 
   it('replaces menu rights for one role', async () => {
@@ -233,7 +250,45 @@ describe('menu administration', () => {
     expect(await hidden.json()).toEqual({ success: true, data: [] });
   });
 
-  it('returns a menu to STAFF after details access is granted', async () => {
+  it('returns a menu to STAFF after the group grants details access', async () => {
+    const usersMenu = menuRow({
+      id: 'a1000000-0000-4000-8000-000000000002',
+      label: 'Users',
+      url: '/admin/users',
+      sys_admin: true,
+    });
+    const origin = await serve(async (sql) => {
+      if (sql.includes('active = true')) return { rows: [usersMenu], rowCount: 1 };
+      if (sql.includes('FROM group_menu_rights')) {
+        return {
+          rows: [{
+            menu_id: usersMenu.id,
+            role: 'STAFF',
+            can_all: false,
+            can_add: false,
+            can_delete: false,
+            can_edit: false,
+            can_details: true,
+          }],
+          rowCount: 1,
+        };
+      }
+      if (sql.includes('FROM user_group_modules')) {
+        return { rows: [{ module_id: moduleId }], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 0 };
+    });
+
+    const visible = await fetch(`${origin}/v1/menus/access`, {
+      headers: { 'x-auth-subject': 'staff-1', 'x-auth-roles': 'STAFF' },
+    });
+    expect(visible.status).toBe(200);
+    expect(await visible.json()).toMatchObject({
+      data: [{ url: '/admin/users', canDetails: true, canAdd: false }],
+    });
+  });
+
+  it('does not grant STAFF menus from role rights alone', async () => {
     const usersMenu = menuRow({
       id: 'a1000000-0000-4000-8000-000000000002',
       label: 'Users',
@@ -256,15 +311,16 @@ describe('menu administration', () => {
           rowCount: 1,
         };
       }
+      if (sql.includes('FROM user_group_modules')) {
+        return { rows: [{ module_id: moduleId }], rowCount: 1 };
+      }
       return { rows: [], rowCount: 0 };
     });
 
-    const visible = await fetch(`${origin}/v1/menus/access`, {
+    const hidden = await fetch(`${origin}/v1/menus/access`, {
       headers: { 'x-auth-subject': 'staff-1', 'x-auth-roles': 'STAFF' },
     });
-    expect(visible.status).toBe(200);
-    expect(await visible.json()).toMatchObject({
-      data: [{ url: '/admin/users', canDetails: true, canAdd: false }],
-    });
+    expect(hidden.status).toBe(200);
+    expect(await hidden.json()).toEqual({ success: true, data: [] });
   });
 });

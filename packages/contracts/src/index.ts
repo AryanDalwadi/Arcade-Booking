@@ -199,9 +199,11 @@ export const menuActionsSchema = z.object({
 export const menuSchema = z.object({
   id: z.uuid(),
   parentId: z.uuid().nullable(),
+  moduleId: z.uuid().nullable(),
   label: z.string(),
   icon: z.string(),
   url: z.string(),
+  description: z.string(),
   priority: z.number().int(),
   active: z.boolean(),
   expandable: z.boolean(),
@@ -210,9 +212,11 @@ export const menuSchema = z.object({
 });
 export const createMenuSchema = z.object({
   parentId: z.uuid().nullable().optional(),
+  moduleId: z.uuid(),
   label: z.string().trim().min(1).max(100),
   icon: z.string().trim().min(1).max(64),
   url: menuUrlSchema,
+  description: z.string().trim().max(500).optional(),
   priority: z.number().int().min(0).max(9999),
   active: z.boolean().optional(),
   expandable: z.boolean().optional(),
@@ -220,9 +224,11 @@ export const createMenuSchema = z.object({
 });
 export const updateMenuSchema = z.object({
   parentId: z.uuid().nullable().optional(),
+  moduleId: z.uuid().nullable().optional(),
   label: z.string().trim().min(1).max(100).optional(),
   icon: z.string().trim().min(1).max(64).optional(),
   url: menuUrlSchema.optional(),
+  description: z.string().trim().max(500).optional(),
   priority: z.number().int().min(0).max(9999).optional(),
   active: z.boolean().optional(),
   expandable: z.boolean().optional(),

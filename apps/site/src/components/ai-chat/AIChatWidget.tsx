@@ -1,8 +1,10 @@
+import { useNavigate } from 'react-router-dom';
 import { useAIChat } from '../../hooks/useAIChat';
 import { AIChatWindow } from './AIChatWindow';
 
 export function AIChatWidget() {
   const chat = useAIChat();
+  const navigate = useNavigate();
 
   return (
     <>
@@ -14,6 +16,8 @@ export function AIChatWidget() {
           draft={chat.draft}
           pending={chat.pending}
           error={chat.error}
+          cards={chat.cards}
+          bookingDraft={chat.bookingDraft}
           onDraft={chat.setDraft}
           onSend={() => void chat.send(chat.draft)}
           onPick={(question) => void chat.send(question)}
@@ -22,6 +26,20 @@ export function AIChatWidget() {
           onNew={() => void chat.startNew()}
           onRetry={chat.retry}
           onRate={(messageId, rating) => void chat.rate(messageId, rating)}
+          onChooseVenue={chat.chooseVenue}
+          onChoosePackage={chat.choosePackage}
+          onChooseSlot={chat.chooseSlot}
+          onEdit={() => {
+            chat.setOpen(false);
+            navigate('/book?mode=party');
+          }}
+          onContinue={() => {
+            void chat.continueToBooking().then((ok) => {
+              if (!ok) return;
+              chat.setOpen(false);
+              navigate('/book?mode=party');
+            });
+          }}
         />
       )}
       <button

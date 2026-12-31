@@ -6,7 +6,9 @@ import { TableFooter } from '../components/TableFooter';
 import {
   ActiveStatusCell,
   CheckboxField,
+  IconButton,
   PageTitle,
+  actionGroupClass,
   ResourceMessage,
   Select,
   fieldClass,
@@ -358,10 +360,10 @@ export function CouponsPage() {
                 <tr key={offer.id} className="hover:bg-white/2">
                   {canEdit && (
                     <td className={cellClass}>
-                      <div className="flex flex-wrap gap-x-3 gap-y-1">
-                        <button type="button" className={textButtonClass} onClick={() => edit(offer)}>Edit</button>
+                      <div className={actionGroupClass}>
+                        <IconButton label="Edit" icon="edit" onClick={() => edit(offer)} />
                         {!offer.archived && (
-                          <button type="button" className={textButtonClass} onClick={() => setArchiveTarget(offer)}>Archive</button>
+                          <IconButton label="Archive" icon="archive" onClick={() => setArchiveTarget(offer)} />
                         )}
                       </div>
                     </td>

@@ -7,9 +7,12 @@ export type ConversationRow = {
   session_id: string | null;
   title: string;
   status: 'ACTIVE' | 'ARCHIVED';
+  booking_draft?: unknown;
   created_at: Date | string;
   updated_at: Date | string;
 };
+
+const conversationColumns = 'id, user_id, session_id, title, status, booking_draft, created_at, updated_at';
 
 function time(value: Date | string | undefined): number {
   if (!value) return 0;
@@ -19,14 +22,14 @@ function time(value: Date | string | undefined): number {
 export async function listActiveConversations(db: Postgres, owner: ChatOwner): Promise<ConversationRow[]> {
   const rows = owner.userId
     ? (await db.query<ConversationRow>(
-      `SELECT id, user_id, session_id, title, status, created_at, updated_at
+      `SELECT ${conversationColumns}
        FROM ai_conversations
        WHERE user_id=$1 AND status='ACTIVE'
        ORDER BY updated_at DESC`,
       [owner.userId],
     )).rows
     : (await db.query<ConversationRow>(
-      `SELECT id, user_id, session_id, title, status, created_at, updated_at
+      `SELECT ${conversationColumns}
        FROM ai_conversations
        WHERE session_id=$1 AND user_id IS NULL AND status='ACTIVE'
        ORDER BY updated_at DESC`,
@@ -57,6 +60,18 @@ export async function consolidateActiveConversations(db: Postgres, owner: ChatOw
   });
   const keeper = ranked[0]!;
   const extras = ranked.slice(1);
+  const keeperDraft = keeper.booking_draft && typeof keeper.booking_draft === 'object'
+    ? keeper.booking_draft as Record<string, unknown>
+    : {};
+  if (Object.keys(keeperDraft).length === 0) {
+    const donor = extras.find((row) => row.booking_draft && typeof row.booking_draft === 'object' && Object.keys(row.booking_draft as object).length > 0);
+    if (donor) {
+      await db.query(
+        'UPDATE ai_conversations SET booking_draft=$2, updated_at=now() WHERE id=$1',
+        [keeper.id, JSON.stringify(donor.booking_draft)],
+      );
+    }
+  }
 
   for (const extra of extras) {
     await db.query(
@@ -75,7 +90,7 @@ export async function consolidateActiveConversations(db: Postgres, owner: ChatOw
   }
 
   return (await db.query<ConversationRow>(
-    `SELECT id, user_id, session_id, title, status, created_at, updated_at
+    `SELECT ${conversationColumns}
      FROM ai_conversations WHERE id=$1`,
     [keeper.id],
   )).rows[0] ?? keeper;

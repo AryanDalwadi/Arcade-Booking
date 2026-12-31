@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { Link } from 'react-router-dom';
 import type { User } from '@arcade/contracts';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { FilterBar, FilterSelect, FilterTextInput } from '../components/FilterBar';
@@ -7,7 +6,10 @@ import { Modal } from '../components/Modal';
 import { TableFooter } from '../components/TableFooter';
 import {
   CheckboxField,
+  IconButton,
+  IconLink,
   PageTitle,
+  actionGroupClass,
   ResourceMessage,
   ActiveStatusCell,
   errorClass,
@@ -193,13 +195,11 @@ export function UsersPage() {
       />
 
       <FilterBar>
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
-          <FilterTextInput label="Name" value={nameFilter} onChange={(v) => { setNameFilter(v); setPage(1); }} placeholder="Filter name…" />
-          <FilterTextInput label="Staff ID" value={staffIdFilter} onChange={(v) => { setStaffIdFilter(v); setPage(1); }} placeholder="Filter Staff ID…" />
-          <FilterTextInput label="Email Address" value={emailFilter} onChange={(v) => { setEmailFilter(v); setPage(1); }} placeholder="Filter email…" />
-          <FilterTextInput label="Mobile" value={phoneFilter} onChange={(v) => { setPhoneFilter(v); setPage(1); }} placeholder="Filter mobile…" />
-          <FilterSelect label="User Group" value={groupFilter} onChange={(v) => { setGroupFilter(v); setPage(1); }} options={groupOptions} />
-        </div>
+        <FilterTextInput label="Name" value={nameFilter} onChange={(v) => { setNameFilter(v); setPage(1); }} placeholder="Filter name…" wide />
+        <FilterTextInput label="Staff ID" value={staffIdFilter} onChange={(v) => { setStaffIdFilter(v); setPage(1); }} placeholder="Filter Staff ID…" />
+        <FilterTextInput label="Email Address" value={emailFilter} onChange={(v) => { setEmailFilter(v); setPage(1); }} placeholder="Filter email…" wide />
+        <FilterTextInput label="Mobile" value={phoneFilter} onChange={(v) => { setPhoneFilter(v); setPage(1); }} placeholder="Filter mobile…" />
+        <FilterSelect label="User Group" value={groupFilter} onChange={(v) => { setGroupFilter(v); setPage(1); }} options={groupOptions} />
       </FilterBar>
 
       {successMessage && (
@@ -243,10 +243,10 @@ export function UsersPage() {
                 <tr key={candidate.id} className="hover:bg-white/2">
                   {showActions && (
                     <td className={cellClass}>
-                      <div className="flex flex-wrap gap-x-3 gap-y-1">
-                        {canEdit && <button type="button" className={textButtonClass} onClick={() => openEdit(candidate)}>Edit</button>}
-                        {canDelete && <button type="button" className={textButtonClass} onClick={() => setDeleteTarget(candidate)}>Delete</button>}
-                        {candidate.roles.includes('STAFF') && <Link className={textButtonClass} to="/admin/staff/directory">Staff profile</Link>}
+                      <div className={actionGroupClass}>
+                        {canEdit && <IconButton label="Edit" icon="edit" onClick={() => openEdit(candidate)} />}
+                        {canDelete && <IconButton label="Delete" icon="delete" tone="danger" onClick={() => setDeleteTarget(candidate)} />}
+                        {candidate.roles.includes('STAFF') && <IconLink label="Staff profile" icon="profile" to="/admin/staff/directory" />}
                       </div>
                     </td>
                   )}
@@ -278,6 +278,7 @@ export function UsersPage() {
 
       <Modal
         open={dialogMode !== 'closed'}
+        wide
         title={dialogMode === 'create' ? 'New user' : 'Edit user'}
         subtitle={dialogMode === 'edit' ? (selectedUser?.staffCode || selectedUser?.email || selectedUser?.phone || undefined) : undefined}
         onClose={closeDialog}
@@ -290,7 +291,7 @@ export function UsersPage() {
           </>
         )}
       >
-          <form id="user-form" className="grid gap-4" onSubmit={(event) => void saveUser(event)}>
+          <form id="user-form" className="grid gap-3 sm:grid-cols-2" onSubmit={(event) => void saveUser(event)}>
             <label className={fieldClass}>
               Display Name *
               <input className={inputClass} value={displayName} onChange={(e) => setDisplayName(e.target.value)} required />
@@ -362,8 +363,10 @@ export function UsersPage() {
                 ))}
               </Select>
             </label>
-            <CheckboxField label="Active" checked={active} onChange={setActive} />
-            {saveError && <div className={errorClass} role="alert">{saveError}</div>}
+            <div className="flex items-end pb-1">
+              <CheckboxField label="Active" checked={active} onChange={setActive} />
+            </div>
+            {saveError && <div className={`${errorClass} sm:col-span-2`} role="alert">{saveError}</div>}
           </form>
       </Modal>
 

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
-import { PageTitle, ResourceMessage, fieldClass, inputClass, secondaryButtonClass, tableClass, tableWrapClass, tdClass, thClass } from '../components/ui';
+import { FilterBar, FilterSelect, FilterTextInput } from '../components/FilterBar';
+import { IconButton, PageTitle, ResourceMessage, actionGroupClass, tableClass, tableWrapClass, tdClass, thClass } from '../components/ui';
 import { useMenuAccess } from '../features/menuAccess';
 
 type Named = { id: string; name: string };
@@ -87,48 +88,21 @@ export function ReviewsPage() {
   }
 
   return (
-    <div className="grid gap-4">
+    <div className="grid gap-3">
       <PageTitle eyebrow="Operations" title="Reviews" />
-      <p className="text-sm text-muted">
+      <p className="m-0 text-sm leading-5 text-muted">
         A review appears on the website as soon as the customer sends it, after the booked time and the visit length have passed. Take off website removes a review that is already public. Show on website puts it back. Do not publish keeps it off and sends your note to the customer.
       </p>
       {error && <ResourceMessage kind="error">{error}</ResourceMessage>}
-      <div className="flex flex-wrap items-end gap-3">
-        <label className={fieldClass}>
-          Status
-          <select className={inputClass} value={status} onChange={(event) => setStatus(event.target.value)}>
-            <option value="">All</option>
-            {statusOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-          </select>
-        </label>
-        <label className={fieldClass}>
-          Package
-          <select className={inputClass} value={packageCode} onChange={(event) => setPackageCode(event.target.value)}>
-            <option value="">All packages</option>
-            {packages.map((item) => <option key={item.code} value={item.code}>{item.name}</option>)}
-          </select>
-        </label>
-        <label className={fieldClass}>
-          Venue
-          <select className={inputClass} value={venueId} onChange={(event) => setVenueId(event.target.value)}>
-            <option value="">All venues</option>
-            {venues.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-          </select>
-        </label>
-        <label className={fieldClass}>
-          Machine
-          <select className={inputClass} value={machineId} onChange={(event) => setMachineId(event.target.value)}>
-            <option value="">All machines</option>
-            {machines.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-          </select>
-        </label>
-      </div>
-      {canEdit && (
-        <label className={fieldClass}>
-          Note for the customer when you choose Do not publish
-          <input className={inputClass} value={note} maxLength={500} onChange={(event) => setNote(event.target.value)} />
-        </label>
-      )}
+      <FilterBar>
+        <FilterSelect label="Status" value={status} onChange={setStatus} wide options={[{ value: '', label: 'All' }, ...statusOptions]} />
+        <FilterSelect label="Package" value={packageCode} onChange={setPackageCode} options={[{ value: '', label: 'All packages' }, ...packages.map((item) => ({ value: item.code, label: item.name }))]} />
+        <FilterSelect label="Venue" value={venueId} onChange={setVenueId} options={[{ value: '', label: 'All venues' }, ...venues.map((item) => ({ value: item.id, label: item.name }))]} />
+        <FilterSelect label="Machine" value={machineId} onChange={setMachineId} options={[{ value: '', label: 'All machines' }, ...machines.map((item) => ({ value: item.id, label: item.name }))]} />
+        {canEdit && (
+          <FilterTextInput label="Note for Do not publish" value={note} onChange={setNote} placeholder="Customer note…" wide />
+        )}
+      </FilterBar>
       {loading ? <p className="text-sm text-muted">Loading reviews…</p> : (
         <div className={tableWrapClass}>
           <table className={tableClass}>
@@ -170,15 +144,15 @@ export function ReviewsPage() {
                   <td className={tdClass}>{statusOptions.find((option) => option.value === review.status)?.label ?? review.status}</td>
                   {canEdit && (
                     <td className={tdClass}>
-                      <div className="flex flex-wrap gap-2">
+                      <div className={actionGroupClass}>
                         {review.status !== 'APPROVED' && (
-                          <button type="button" className={secondaryButtonClass('w-auto px-3 py-1')} onClick={() => void moderate(review.id, 'APPROVE')}>Show on website</button>
+                          <IconButton label="Show on website" icon="approve" onClick={() => void moderate(review.id, 'APPROVE')} />
                         )}
                         {review.status === 'APPROVED' && (
-                          <button type="button" className={secondaryButtonClass('w-auto px-3 py-1')} onClick={() => void moderate(review.id, 'HIDE')}>Take off website</button>
+                          <IconButton label="Take off website" icon="archive" onClick={() => void moderate(review.id, 'HIDE')} />
                         )}
                         {review.status === 'PENDING' && (
-                          <button type="button" className={secondaryButtonClass('w-auto px-3 py-1')} onClick={() => void moderate(review.id, 'REJECT')}>Do not publish</button>
+                          <IconButton label="Do not publish" icon="reject" tone="danger" onClick={() => void moderate(review.id, 'REJECT')} />
                         )}
                       </div>
                     </td>

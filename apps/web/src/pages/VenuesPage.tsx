@@ -14,8 +14,10 @@ import {
 import {
   AppCheckbox,
   CheckboxField,
+  IconButton,
   PageTitle,
   ResourceMessage,
+  actionGroupClass,
   fieldClass,
   inputClass,
   noteClass,
@@ -252,7 +254,7 @@ export function VenuesPage() {
         title="Venues"
         action={canAdd ? <button type="button" className={toolbarPrimaryButtonClass('px-5')} onClick={openCreate}>+ New</button> : undefined}
       />
-      <p className="mb-5 max-w-3xl text-sm leading-6 text-muted">
+      <p className="mb-3 max-w-4xl text-sm leading-5 text-muted">
         A venue is a place customers can book. Choose its party types and packages in the form. Lite, Classic, and Premium start selected. Packages you add on the Packages screen appear in that dropdown.
       </p>
       {notice && (
@@ -283,10 +285,10 @@ export function VenuesPage() {
               {venues.map((venue) => (
                 <tr key={venue.id} className={venue.id === selectedId ? 'bg-white/4' : undefined}>
                   <td className={tdClass}>
-                    <div className="flex flex-wrap gap-3">
-                      <button type="button" className={textButtonClass} onClick={() => setSelectedId(venue.id)}>Manage</button>
-                      {canEdit && <button type="button" className={textButtonClass} onClick={() => openEdit(venue)}>Edit</button>}
-                      {canDelete && <button type="button" className={textButtonClass} onClick={() => setDeleteTarget(venue)}>Delete</button>}
+                    <div className={actionGroupClass}>
+                      <IconButton label="Manage" icon="manage" onClick={() => setSelectedId(venue.id)} />
+                      {canEdit && <IconButton label="Edit" icon="edit" onClick={() => openEdit(venue)} />}
+                      {canDelete && <IconButton label="Delete" icon="delete" tone="danger" onClick={() => setDeleteTarget(venue)} />}
                     </div>
                   </td>
                   <td className={tdClass}>{venue.name}</td>
@@ -325,7 +327,7 @@ export function VenuesPage() {
         open={mode !== 'closed'}
         title={mode === 'create' ? 'New venue' : 'Edit venue'}
         subtitle={mode === 'create' ? 'Choose the packages this venue offers' : editing?.name}
-        wide
+        wider
         onClose={() => setMode('closed')}
         footer={(
           <>
@@ -336,8 +338,8 @@ export function VenuesPage() {
           </>
         )}
       >
-        <form id="venue-form" className="grid gap-4" onSubmit={onSubmit(saveVenue)}>
-          <div className="grid gap-4 sm:grid-cols-2">
+        <form id="venue-form" className="grid gap-3" onSubmit={onSubmit(saveVenue)}>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             <label className={fieldClass}>
               Name *
               <input className={inputClass} value={draft.name} onChange={(event) => changeName(event.target.value)} required />
@@ -371,63 +373,66 @@ export function VenuesPage() {
               <input className={inputClass} type="email" value={draft.email} onChange={(event) => setDraft({ ...draft, email: event.target.value })} />
             </label>
           </div>
-          <label className={fieldClass}>
-            Address
-            <input className={inputClass} value={draft.address} onChange={(event) => setDraft({ ...draft, address: event.target.value })} />
-          </label>
-          <label className={fieldClass}>
-            Description
-            <textarea className={inputClass} rows={3} value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} />
-          </label>
-          <label className={fieldClass}>
-            Timezone
-            <input className={inputClass} value={draft.timezone} onChange={(event) => setDraft({ ...draft, timezone: event.target.value })} />
-          </label>
-          <label className={fieldClass}>
-            Status
-            <Select value={draft.active ? 'yes' : 'no'} onChange={(event) => setDraft({ ...draft, active: event.target.value === 'yes' })}>
-              <option value="yes">Active</option>
-              <option value="no">Hidden</option>
-            </Select>
-          </label>
-          <label className={fieldClass}>
-            Packages *
-            <Select
-              value=""
-              onChange={(event) => {
-                const code = event.target.value;
-                if (!code || draft.packageCodes.includes(code)) return;
-                setDraft({ ...draft, packageCodes: [...draft.packageCodes, code] });
-              }}
-            >
-              <option value="">Default</option>
-              {orderedPackages(packages).map((pkg) => (
-                <option key={pkg.code} value={pkg.code}>{pkg.name}</option>
-              ))}
-            </Select>
-          </label>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className={fieldClass}>
+              Address
+              <input className={inputClass} value={draft.address} onChange={(event) => setDraft({ ...draft, address: event.target.value })} />
+            </label>
+            <label className={fieldClass}>
+              Description
+              <textarea className={inputClass} rows={2} value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} />
+            </label>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <label className={fieldClass}>
+              Timezone
+              <input className={inputClass} value={draft.timezone} onChange={(event) => setDraft({ ...draft, timezone: event.target.value })} />
+            </label>
+            <label className={fieldClass}>
+              Status
+              <Select value={draft.active ? 'yes' : 'no'} onChange={(event) => setDraft({ ...draft, active: event.target.value === 'yes' })}>
+                <option value="yes">Active</option>
+                <option value="no">Hidden</option>
+              </Select>
+            </label>
+            <label className={fieldClass}>
+              Packages *
+              <Select
+                value=""
+                onChange={(event) => {
+                  const code = event.target.value;
+                  if (!code || draft.packageCodes.includes(code)) return;
+                  setDraft({ ...draft, packageCodes: [...draft.packageCodes, code] });
+                }}
+              >
+                <option value="">Default</option>
+                {orderedPackages(packages).map((pkg) => (
+                  <option key={pkg.code} value={pkg.code}>{pkg.name}</option>
+                ))}
+              </Select>
+            </label>
+          </div>
           {shownPackageCodes(draft.packageCodes).length === 0 && <p className={noteClass}>No package selected yet.</p>}
           {shownPackageCodes(draft.packageCodes).length > 0 && (
-            <ul className="m-0 grid gap-2 p-0">
+            <ul className="m-0 flex flex-wrap gap-2 p-0">
               {shownPackageCodes(draft.packageCodes).map((code) => {
                 const pkg = packages.find((item) => item.code === code);
                 return (
-                  <li key={code} className="flex items-center justify-between gap-3 text-sm">
+                  <li key={code} className="flex items-center gap-2 rounded border border-line bg-input px-2 py-1 text-sm">
                     <span>{pkg?.name ?? code}{pkg ? ` · ${formatInr(pkg.pricePerPersonCents)} / person` : ''}</span>
-                    <button
-                      type="button"
-                      className={textButtonClass}
+                    <IconButton
+                      label="Remove"
+                      icon="remove"
+                      tone="danger"
                       onClick={() => setDraft({ ...draft, packageCodes: draft.packageCodes.filter((item) => item !== code) })}
-                    >
-                      Remove
-                    </button>
+                    />
                   </li>
                 );
               })}
             </ul>
           )}
-          <fieldset className="grid gap-2 border-0 p-0">
-            <legend className="mb-1 text-xs text-mist">Party types *</legend>
+          <fieldset className="flex flex-wrap gap-x-4 gap-y-2 border-0 p-0">
+            <legend className="mb-1 w-full text-xs text-mist">Party types *</legend>
             {partyTypes.map((type) => (
               <CheckboxField
                 key={type.id}
@@ -633,7 +638,7 @@ function VenueSetup({
                   Minimum {pkg.minGuests} guests · {pkg.durationMinutes} minutes · {pkg.active ? 'Shown' : 'Hidden'}
                 </p>
                 <p className={`${noteClass} mt-2`}>{inclusionLabel(pkg.inclusionIds, inclusions)}</p>
-                {canEdit && <button type="button" className={`${textButtonClass} mt-4`} onClick={() => openPackage(pkg)}>Edit</button>}
+                {canEdit && <div className="mt-3"><IconButton label="Edit" icon="edit" onClick={() => openPackage(pkg)} /></div>}
               </article>
             ))}
           </div>
@@ -646,7 +651,7 @@ function VenueSetup({
                 {rooms.map((room) => (
                   <li key={room.id} className="flex items-center justify-between gap-3 text-sm">
                     <span>{room.name} · {room.capacity} guests</span>
-                    {canEdit && <button type="button" className={textButtonClass} onClick={() => void removeRoom(room.id)}>Remove</button>}
+                    {canEdit && <IconButton label="Remove" icon="remove" tone="danger" onClick={() => void removeRoom(room.id)} />}
                   </li>
                 ))}
               </ul>
@@ -689,7 +694,7 @@ function VenueSetup({
                 {blackouts.map((blackout) => (
                   <li key={blackout.id} className="flex items-center justify-between gap-3 text-sm">
                     <span>{blackout.blackoutDate}{blackout.reason ? ` · ${blackout.reason}` : ''}</span>
-                    {canEdit && <button type="button" className={textButtonClass} onClick={() => void removeBlackout(blackout.id)}>Remove</button>}
+                    {canEdit && <IconButton label="Remove" icon="remove" tone="danger" onClick={() => void removeBlackout(blackout.id)} />}
                   </li>
                 ))}
               </ul>

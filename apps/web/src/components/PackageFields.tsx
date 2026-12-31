@@ -67,12 +67,12 @@ export function PackageFields({
   }
 
   return (
-    <div className="grid gap-4">
+    <div className="grid gap-3">
       <label className={fieldClass}>
         Description
-        <textarea className={inputClass} rows={3} value={draft.description} onChange={(event) => onChange({ ...draft, description: event.target.value })} />
+        <textarea className={inputClass} rows={2} value={draft.description} onChange={(event) => onChange({ ...draft, description: event.target.value })} />
       </label>
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="grid gap-3 sm:grid-cols-2">
         <label className={fieldClass}>
           Price per person (₹) *
           <input className={inputClass} inputMode="decimal" value={draft.priceRupees} onChange={(event) => onChange({ ...draft, priceRupees: event.target.value })} required />

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { ApiSuccess } from '@arcade/contracts';
 import { api, gatewayUrl } from '../api';
-import { fieldClass, inputClass, secondaryButtonClass, textButtonClass } from '../components/ui';
+import { fieldClass, inputClass, secondaryButtonClass, textButtonClass, toolbarPrimaryButtonClass } from '../components/ui';
 import type { BookingListItem } from '../features/bookingsSlice';
 import { TaxBreakdown, taxPercent } from '../components/TaxBreakdown';
 
@@ -452,9 +452,9 @@ function CancellationSection(props: {
             Refund override (rupees)
             <input className={inputClass} inputMode="decimal" value={refundRupees} placeholder="Leave blank to keep the requested amount" onChange={(event) => setRefundRupees(event.target.value)} />
           </label>
-          <div className="flex gap-3">
-            <button type="button" className={textButtonClass} disabled={busy} onClick={() => void decide('APPROVE')}>Approve</button>
-            <button type="button" className={textButtonClass} disabled={busy} onClick={() => void decide('REJECT')}>Reject</button>
+          <div className="flex gap-2">
+            <button type="button" className={toolbarPrimaryButtonClass()} disabled={busy} onClick={() => void decide('APPROVE')}>Approve</button>
+            <button type="button" className={secondaryButtonClass()} disabled={busy} onClick={() => void decide('REJECT')}>Reject</button>
           </div>
         </div>
       )}

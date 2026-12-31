@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from './auth';
 import { AIChatWidget } from './components/ai-chat/AIChatWidget';
+import { PartyDraftProvider } from './partyDraftContext';
 import { AccountPage } from './pages/AccountPage';
 import { BookingVisitPage } from './pages/BookingVisitPage';
 import { ReceiptPage } from './pages/ReceiptPage';
@@ -19,6 +20,7 @@ import { Shell } from './Shell';
 export default function App() {
   return (
     <AuthProvider>
+      <PartyDraftProvider>
       <AIChatWidget />
       <Routes>
         <Route element={<Shell />}>
@@ -37,6 +39,7 @@ export default function App() {
           <Route path="account/profile" element={<RequireAuth next="/account/profile"><ProfilePage /></RequireAuth>} />
         </Route>
       </Routes>
+      </PartyDraftProvider>
     </AuthProvider>
   );
 }

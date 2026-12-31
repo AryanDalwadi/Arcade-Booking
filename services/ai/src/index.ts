@@ -36,6 +36,8 @@ async function start() {
       maxHistoryMessages: env.AI_MAX_HISTORY_MESSAGES,
       rateLimitMax: env.AI_CHAT_RATE_LIMIT_MAX,
       rateLimitWindowMs: env.AI_CHAT_RATE_LIMIT_WINDOW_MS,
+      catalogUrl: env.CATALOG_SERVICE_URL,
+      bookingUrl: env.BOOKING_SERVICE_URL,
     }),
   });
   const server = createServer(app);

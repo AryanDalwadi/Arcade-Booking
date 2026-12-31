@@ -126,24 +126,17 @@ export function identityRoutes(db: Postgres, env: Env, redis: OtpStore): Router 
       )
       : await db.query<{ url: string; can_all: boolean; can_add: boolean; can_delete: boolean; can_edit: boolean; can_details: boolean }>(
         `SELECT m.url,
-                bool_or(r.can_all) can_all,
-                bool_or(r.can_add) can_add,
-                bool_or(r.can_delete) can_delete,
-                bool_or(r.can_edit) can_edit,
-                bool_or(r.can_details) can_details
+                bool_or(g.can_all) can_all,
+                bool_or(g.can_add) can_add,
+                bool_or(g.can_delete) can_delete,
+                bool_or(g.can_edit) can_edit,
+                bool_or(g.can_details) can_details
          FROM menus m
-         JOIN (
-           SELECT menu_id, can_all, can_add, can_delete, can_edit, can_details
-           FROM menu_rights WHERE role = ANY($2::text[])
-           UNION ALL
-           SELECT g.menu_id, g.can_all, g.can_add, g.can_delete, g.can_edit, g.can_details
-           FROM group_menu_rights g
-           JOIN user_group_members ugm ON ugm.group_id = g.group_id
-           WHERE ugm.user_id = $1
-         ) r ON r.menu_id = m.id
-         WHERE m.active = true
+         JOIN group_menu_rights g ON g.menu_id = m.id
+         JOIN user_group_members ugm ON ugm.group_id = g.group_id
+         WHERE ugm.user_id = $1 AND m.active = true
          GROUP BY m.url`,
-        [id, user.roles],
+        [id],
       );
     return res.json({
       success: true,

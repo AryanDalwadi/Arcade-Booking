@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+const moduleUrlSchema = z.string().trim().min(1).max(255).regex(/^\//, 'URL must start with /');
+const moduleCodeSchema = z.string().trim().min(2).max(64).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'Use lowercase letters, numbers, and hyphens');
 export const appModuleSchema = z.object({
   id: z.uuid(),
   code: z.string(),
@@ -9,9 +11,35 @@ export const appModuleSchema = z.object({
   url: z.string(),
   priority: z.number().int(),
   active: z.boolean(),
+  isDefault: z.boolean().optional(),
 });
+export const createModuleSchema = z.object({
+  code: moduleCodeSchema.optional(),
+  label: z.string().trim().min(1).max(100),
+  description: z.string().trim().max(500).optional(),
+  icon: z.string().trim().min(1).max(64),
+  url: moduleUrlSchema,
+  priority: z.number().int().min(0).max(9999).optional(),
+  active: z.boolean().optional(),
+});
+export const updateModuleSchema = z.object({
+  code: moduleCodeSchema.optional(),
+  label: z.string().trim().min(1).max(100).optional(),
+  description: z.string().trim().max(500).optional(),
+  icon: z.string().trim().min(1).max(64).optional(),
+  url: moduleUrlSchema.optional(),
+  priority: z.number().int().min(0).max(9999).optional(),
+  active: z.boolean().optional(),
+}).refine((value) => Object.keys(value).length > 0, { message: 'At least one field is required' });
+export const moduleIdParamSchema = z.object({ id: z.uuid() });
 export const replaceGroupModulesSchema = z.object({
   moduleIds: z.array(z.uuid()),
+  defaultModuleId: z.uuid().nullable().optional(),
+});
+export const groupModulesSchema = z.object({
+  groupId: z.uuid(),
+  moduleIds: z.array(z.uuid()),
+  defaultModuleId: z.uuid().nullable(),
 });
 export const groupMenuRightsQuerySchema = z.object({
   groupId: z.uuid(),
@@ -158,6 +186,10 @@ export const staffTaskStatusSchema = z.object({
 }).refine((value) => Object.keys(value).length > 0, { message: 'At least one field is required' });
 
 export type AppModule = z.infer<typeof appModuleSchema>;
+export type CreateModule = z.infer<typeof createModuleSchema>;
+export type UpdateModule = z.infer<typeof updateModuleSchema>;
+export type GroupModules = z.infer<typeof groupModulesSchema>;
+export type ReplaceGroupModules = z.infer<typeof replaceGroupModulesSchema>;
 export type StaffDesignation = z.infer<typeof staffDesignationSchema>;
 export type CreateStaffProfile = z.infer<typeof createStaffProfileSchema>;
 export type UpdateStaffProfile = z.infer<typeof updateStaffProfileSchema>;

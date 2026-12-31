@@ -4,8 +4,10 @@ import { ConfirmDialog } from '../components/ConfirmDialog';
 import { Modal } from '../components/Modal';
 import { FormError, errorMessage, onSubmit } from '../components/PackageFields';
 import {
+  IconButton,
   PageTitle,
   ResourceMessage,
+  actionGroupClass,
   Select,
   fieldClass,
   inputClass,
@@ -199,7 +201,7 @@ export function AddonsPage() {
         title="Add-ons"
         action={canAdd ? <button type="button" className={toolbarPrimaryButtonClass('px-5')} onClick={openCreate}>+ New</button> : undefined}
       />
-      <p className="mb-5 max-w-3xl text-sm leading-6 text-muted">
+      <p className="mb-3 max-w-4xl text-sm leading-5 text-muted">
         Optional extras a guest can add to Lite, Classic, or Premium. Add sizes and toppings on the item, then attach it to a venue before it can be sold there.
       </p>
       {status === 'loading' && <ResourceMessage kind="loading">Loading add-ons…</ResourceMessage>}
@@ -224,9 +226,9 @@ export function AddonsPage() {
                 <tr key={addon.id}>
                   {(canEdit || canDelete) && (
                     <td className={tdClass}>
-                      <div className="flex gap-3">
-                        {canEdit && <button type="button" className={textButtonClass} onClick={() => openEdit(addon)}>Edit</button>}
-                        {canDelete && <button type="button" className={textButtonClass} onClick={() => setDeleteTarget(addon)}>Delete</button>}
+                      <div className={actionGroupClass}>
+                        {canEdit && <IconButton label="Edit" icon="edit" onClick={() => openEdit(addon)} />}
+                        {canDelete && <IconButton label="Delete" icon="delete" tone="danger" onClick={() => setDeleteTarget(addon)} />}
                       </div>
                     </td>
                   )}
@@ -365,7 +367,7 @@ function ChoiceList({ title, hint, rows, showMax = false, onChange }: {
           {showMax && (
             <input className={inputClass} aria-label={`${title} maximum`} type="number" min={1} max={20} title="Maximum" value={row.maxQty} onChange={(event) => update(index, { maxQty: event.target.valueAsNumber || 1 })} />
           )}
-          <button type="button" className={textButtonClass} onClick={() => onChange(rows.filter((_, rowIndex) => rowIndex !== index))}>Remove</button>
+          <IconButton label="Remove" icon="remove" tone="danger" onClick={() => onChange(rows.filter((_, rowIndex) => rowIndex !== index))} />
         </div>
       ))}
       <button type="button" className={secondaryButtonClass('w-auto')} onClick={() => onChange([...rows, { ...emptyChoice }])}>Add {title.toLowerCase().replace(/s$/, '')}</button>

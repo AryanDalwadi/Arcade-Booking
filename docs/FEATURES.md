@@ -36,7 +36,7 @@ Staff venue scope:
 - **Admin** can work across all venues.
 - **Staff** can only see and book venues they are assigned to.
 
-Menu rights control which admin pages a group can open, and whether they can Add, Edit, Delete, or view Details.
+Menu rights are assigned to a user group. After login, staff see only the menus granted to their group. Login roles (`ADMIN`, `STAFF`, `CUSTOMER`) still decide portal and API access.
 
 ---
 
@@ -105,7 +105,7 @@ After login, the customer can:
 
 ## 3. Admin and staff portal
 
-Staff and admin sign in at `/login` with **Staff ID and password**. After login they land on the **Modules** launcher. The sidebar is built from the menus granted to their group.
+Staff and admin sign in at `/login` with **Staff ID and password**. After login they land on the **Modules** launcher. Opening a module shows only that module’s menus. The sidebar is built from the menus granted to their group.
 
 ### 3.1 Command Center
 
@@ -242,8 +242,10 @@ SMS and WhatsApp confirmations are not implemented.
 |---|---|---|
 | Users | `/admin/users` | List and manage accounts. Shows Staff ID and mobile. Filter by name, Staff ID, email, mobile, group. |
 | User groups | `/admin/user-groups` | Custom groups and which modules a group can open |
-| Menus | `/admin/menus` | Menu labels, URLs, order, parent/child |
-| Menu rights | `/admin/menu-rights` | All / Add / Delete / Edit / Details per menu for a role or group |
+| Module Master | `/admin/module-master` | Create and update modules with icon, name, and description |
+| Module Assignment | `/admin/module-assignment` | Assign a default module and extra modules to a user group |
+| Menus | `/admin/menus` | Menu labels, module, description, URLs, order, parent/child |
+| Menu rights | `/admin/menu-rights` | All / Add / Delete / Edit / Details per menu for a user group |
 
 Admin registration is not offered on the admin login screen. Staff accounts are created through Users or Staff directory.
 
@@ -383,11 +385,13 @@ Walk-in Booking covers desk **booking and Razorpay payment**. It does not includ
 
 - `/login` Staff ID
 - `/admin/modules`
+- `/admin/module-master`
+- `/admin/module-assignment`
 - `/admin/dashboard` Command Center
 - `/admin/walk-in` Walk-in Booking
 - `/admin/bookings` All Bookings
 - `/admin/catalog`, `/admin/venues`, party setup pages
 - `/admin/coupons`, `/admin/loyalty`, `/admin/reviews`
 - `/admin/analytics`, `/admin/notifications`
-- `/admin/users`, `/admin/user-groups`, `/admin/menus`, `/admin/menu-rights`
+- `/admin/users`, `/admin/user-groups`, `/admin/menus`, `/admin/menu-rights`, `/admin/module-master`, `/admin/module-assignment`
 - `/admin/staff` and staff sub-pages

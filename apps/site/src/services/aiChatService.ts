@@ -1,4 +1,4 @@
-import type { AiChatResponse, AiConversation, AiFeedback, AiFeedbackRating, AiMessage } from '@arcade/contracts';
+import type { AiBookingDraft, AiChatResponse, AiConversation, AiFeedback, AiFeedbackRating, AiMessage } from '@arcade/contracts';
 import { api } from '../api';
 
 const SESSION_KEY = 'arcade.site.ai.session';
@@ -39,6 +39,14 @@ export async function listMessages(conversationId: string, token: string | null,
   return api<AiMessage[]>(`/api/ai/conversations/${conversationId}/messages`, { headers: headers(sessionToken) }, token);
 }
 
+export async function saveConversationDraft(conversationId: string, draft: AiBookingDraft, token: string | null, sessionToken: string | null) {
+  return api<{ draft: AiBookingDraft }>(`/api/ai/conversations/${conversationId}/draft`, {
+    method: 'PUT',
+    headers: headers(sessionToken),
+    body: JSON.stringify({ draft }),
+  }, token);
+}
+
 export async function archiveConversation(conversationId: string, token: string | null, sessionToken: string | null) {
   return api<void>(`/api/ai/conversations/${conversationId}`, {
     method: 'DELETE',
@@ -46,7 +54,7 @@ export async function archiveConversation(conversationId: string, token: string 
   }, token);
 }
 
-export async function sendChat(input: { conversationId?: string; message: string }, token: string | null, sessionToken: string | null) {
+export async function sendChat(input: { conversationId?: string; message: string; draft?: AiChatResponse['draft'] }, token: string | null, sessionToken: string | null) {
   return api<AiChatResponse>('/api/ai/chat', {
     method: 'POST',
     headers: headers(sessionToken),

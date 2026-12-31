@@ -1,15 +1,17 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import type { Menu } from '@arcade/contracts';
+import type { AppModule, Menu } from '@arcade/contracts';
+import { api } from '../api';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { FilterBar, FilterSelect } from '../components/FilterBar';
 import { Modal } from '../components/Modal';
-import { RowActionsMenu } from '../components/RowActionsMenu';
 import { TableFooter } from '../components/TableFooter';
 import {
   ActiveStatusCell,
   BooleanCell,
   CheckboxField,
+  IconButton,
   PageTitle,
+  actionGroupClass,
   ResourceMessage,
   errorClass,
   fieldClass,
@@ -33,9 +35,11 @@ type StatusFilter = 'ALL' | 'ACTIVE' | 'INACTIVE';
 type DialogMode = 'closed' | 'create' | 'edit';
 
 const emptyForm = {
+  moduleId: '',
   label: '',
   icon: '',
   url: '',
+  description: '',
   priority: 0,
   active: true,
   expandable: false,
@@ -61,10 +65,19 @@ export function MenusPage() {
   const [deleteTarget, setDeleteTarget] = useState<Menu | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [form, setForm] = useState(emptyForm);
+  const [modules, setModules] = useState<AppModule[]>([]);
+  const [moduleFilter, setModuleFilter] = useState('ALL');
 
   useEffect(() => {
     if (menusStatus === 'idle') void dispatch(fetchMenus());
   }, [dispatch, menusStatus]);
+
+  useEffect(() => {
+    void api<{ success: true; data: AppModule[] }>('/api/identity/modules')
+      .catch(() => api<{ success: true; data: AppModule[] }>('/api/identity/modules/access'))
+      .then((body) => setModules(body.data))
+      .catch(() => setModules([]));
+  }, []);
 
   const byId = useMemo(() => menuIndex(menus), [menus]);
   const expandableMains = useMemo(
@@ -85,17 +98,20 @@ export function MenusPage() {
     return menus.filter((menu) => menu.parentId !== null && rootOf(menu, byId).id === mainMenuId);
   }, [byId, mainMenuId, menus]);
 
+  const moduleById = useMemo(() => new Map(modules.map((module) => [module.id, module])), [modules]);
+
   const filtered = useMemo(() => {
     return menus.filter((menu) => {
       if (statusFilter === 'ACTIVE' && !menu.active) return false;
       if (statusFilter === 'INACTIVE' && menu.active) return false;
+      if (moduleFilter !== 'ALL' && menu.moduleId !== moduleFilter) return false;
       if (menuType === 'main') return menu.parentId === null;
       if (menu.parentId === null) return false;
       if (rootOf(menu, byId).id !== mainMenuId) return false;
       if (subMenuId !== 'ALL' && !isInBranch(menu, subMenuId, byId)) return false;
       return true;
     }).sort((left, right) => left.priority - right.priority || left.label.localeCompare(right.label));
-  }, [byId, mainMenuId, menuType, menus, statusFilter, subMenuId]);
+  }, [byId, mainMenuId, menuType, menus, moduleFilter, statusFilter, subMenuId]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const currentPage = Math.min(page, totalPages);
@@ -114,8 +130,10 @@ export function MenusPage() {
   function openCreate() {
     dispatch(clearMenuSaveError());
     setSelected(null);
+    const parent = menus.find((menu) => menu.id === (subMenuId === 'ALL' ? mainMenuId : subMenuId));
     setForm({
       ...emptyForm,
+      moduleId: parent?.moduleId ?? modules[0]?.id ?? '',
       mainMenuId,
       parentSubmenuId: subMenuId === 'ALL' ? '' : subMenuId,
     });
@@ -128,9 +146,11 @@ export function MenusPage() {
     const parent = menu.parentId ? byId.get(menu.parentId) : undefined;
     setSelected(menu);
     setForm({
+      moduleId: menu.moduleId ?? '',
       label: menu.label,
       icon: menu.icon,
       url: menu.url,
+      description: menu.description,
       priority: menu.priority,
       active: menu.active,
       expandable: menu.expandable,
@@ -153,9 +173,11 @@ export function MenusPage() {
       : (form.parentSubmenuId || form.mainMenuId || null);
     if (menuType === 'sub' && !parentId) return;
     const shared = {
+      moduleId: form.moduleId,
       label: form.label.trim(),
       icon: form.icon.trim(),
       url: form.url.trim(),
+      description: form.description.trim(),
       priority: form.priority,
       active: form.active,
       sysAdmin: form.sysAdmin,
@@ -214,48 +236,57 @@ export function MenusPage() {
       />
 
       <FilterBar>
-        <div className={`grid gap-4 ${menuType === 'sub' ? 'sm:grid-cols-4' : 'sm:grid-cols-2'}`}>
+        <FilterSelect
+          label="Module"
+          value={moduleFilter}
+          onChange={(value) => { setModuleFilter(value); setPage(1); }}
+          options={[
+            { value: 'ALL', label: 'All' },
+            ...modules.map((module) => ({ value: module.id, label: module.label })),
+          ]}
+        />
+        <FilterSelect
+          label="Menu Type"
+          value={menuType}
+          onChange={(value) => { setMenuType(value as MenuKind); setPage(1); }}
+          options={[
+            { value: 'main', label: 'Main Menu' },
+            { value: 'sub', label: 'Sub Menu' },
+          ]}
+        />
+        {menuType === 'sub' && (
           <FilterSelect
-            label="Menu Type"
-            value={menuType}
-            onChange={(value) => { setMenuType(value as MenuKind); setPage(1); }}
-            options={[
-              { value: 'main', label: 'Main Menu' },
-              { value: 'sub', label: 'Sub Menu' },
-            ]}
+            label="Main Menu Name"
+            value={mainMenuId}
+            onChange={(value) => { setMainMenuId(value); setSubMenuId('ALL'); setPage(1); }}
+            wide
+            options={expandableMains.length === 0
+              ? [{ value: '', label: 'No expandable menus' }]
+              : expandableMains.map((menu) => ({ value: menu.id, label: menu.label }))}
           />
-          {menuType === 'sub' && (
-            <FilterSelect
-              label="Main Menu Name"
-              value={mainMenuId}
-              onChange={(value) => { setMainMenuId(value); setSubMenuId('ALL'); setPage(1); }}
-              options={expandableMains.length === 0
-                ? [{ value: '', label: 'No expandable menus' }]
-                : expandableMains.map((menu) => ({ value: menu.id, label: menu.label }))}
-            />
-          )}
-          {menuType === 'sub' && (
-            <FilterSelect
-              label="Sub Menu Name"
-              value={subMenuId}
-              onChange={(value) => { setSubMenuId(value); setPage(1); }}
-              options={[
-                { value: 'ALL', label: 'All' },
-                ...subMenuOptions.map((menu) => ({ value: menu.id, label: menu.label })),
-              ]}
-            />
-          )}
+        )}
+        {menuType === 'sub' && (
           <FilterSelect
-            label="Status"
-            value={statusFilter}
-            onChange={(value) => { setStatusFilter(value as StatusFilter); setPage(1); }}
+            label="Sub Menu Name"
+            value={subMenuId}
+            onChange={(value) => { setSubMenuId(value); setPage(1); }}
+            wide
             options={[
               { value: 'ALL', label: 'All' },
-              { value: 'ACTIVE', label: 'Active' },
-              { value: 'INACTIVE', label: 'Inactive' },
+              ...subMenuOptions.map((menu) => ({ value: menu.id, label: menu.label })),
             ]}
           />
-        </div>
+        )}
+        <FilterSelect
+          label="Status"
+          value={statusFilter}
+          onChange={(value) => { setStatusFilter(value as StatusFilter); setPage(1); }}
+          options={[
+            { value: 'ALL', label: 'All' },
+            { value: 'ACTIVE', label: 'Active' },
+            { value: 'INACTIVE', label: 'Inactive' },
+          ]}
+        />
       </FilterBar>
 
       {successMessage && (
@@ -284,8 +315,10 @@ export function MenusPage() {
                 <th className={thClass}>Sr. No.</th>
                 {menuType === 'sub' && <th className={thClass}>Main Menu</th>}
                 {menuType === 'sub' && <th className={thClass}>Sub Menu</th>}
+                <th className={thClass}>Module</th>
                 <th className={thClass}>Label</th>
                 <th className={thClass}>Icon</th>
+                <th className={thClass}>Description</th>
                 <th className={thClass}>Url</th>
                 <th className={thClass}>Priority Id</th>
                 <th className={thClass}>Status</th>
@@ -296,7 +329,7 @@ export function MenusPage() {
             <tbody>
               {pageRows.length === 0 && (
                 <tr>
-                  <td className={tdClass} colSpan={menuType === 'main' ? (showActions ? 9 : 8) : (showActions ? 10 : 9)}>
+                  <td className={tdClass} colSpan={menuType === 'main' ? (showActions ? 12 : 11) : (showActions ? 13 : 12)}>
                     No menus found.
                   </td>
                 </tr>
@@ -307,10 +340,10 @@ export function MenusPage() {
                   <tr key={menu.id} className="hover:bg-white/2">
                     {showActions && (
                       <td className={cellClass}>
-                        <RowActionsMenu
-                          onEdit={canEdit ? () => openEdit(menu) : undefined}
-                          onDelete={canDelete ? () => setDeleteTarget(menu) : undefined}
-                        />
+                        <div className={actionGroupClass}>
+                          {canEdit && <IconButton label="Edit" icon="edit" onClick={() => openEdit(menu)} />}
+                          {canDelete && <IconButton label="Delete" icon="delete" tone="danger" onClick={() => setDeleteTarget(menu)} />}
+                        </div>
                       </td>
                     )}
                     <td className={cellClass}>{(currentPage - 1) * pageSize + index + 1}</td>
@@ -318,8 +351,10 @@ export function MenusPage() {
                     {menuType === 'sub' && (
                       <td className={cellClass}>{parent?.parentId ? parent.label : '—'}</td>
                     )}
+                    <td className={cellClass}>{menu.moduleId ? moduleById.get(menu.moduleId)?.label ?? '—' : '—'}</td>
                     <td className={cellClass}>{menu.label}</td>
                     <td className={cellClass}>{menu.icon}</td>
+                    <td className={cellClass}>{menu.description || '—'}</td>
                     <td className={cellClass}>{menu.url}</td>
                     <td className={cellClass}>{menu.priority}</td>
                     <td className={cellClass}><ActiveStatusCell active={menu.active} /></td>
@@ -359,7 +394,7 @@ export function MenusPage() {
           </>
         )}
       >
-        <form id="menu-form" className="grid gap-4 sm:grid-cols-2" onSubmit={(event) => void saveMenu(event)}>
+        <form id="menu-form" className="grid gap-3 sm:grid-cols-2" onSubmit={(event) => void saveMenu(event)}>
           {menuType === 'sub' && (
             <>
               <label className={fieldClass}>Main Menu Label *
@@ -389,11 +424,27 @@ export function MenusPage() {
               </label>
             </>
           )}
+          <label className={fieldClass}>Module *
+            <select
+              className={inputClass}
+              value={form.moduleId}
+              onChange={(event) => patchForm({ moduleId: event.target.value })}
+              required
+            >
+              <option value="">Select a module</option>
+              {modules.map((module) => (
+                <option key={module.id} value={module.id}>{module.label}</option>
+              ))}
+            </select>
+          </label>
           <label className={fieldClass}>Label *
             <input className={inputClass} value={form.label} onChange={(event) => patchForm({ label: event.target.value })} required maxLength={100} />
           </label>
           <label className={fieldClass}>Icon *
             <input className={inputClass} value={form.icon} onChange={(event) => patchForm({ icon: event.target.value })} required maxLength={64} placeholder="ic_users" />
+          </label>
+          <label className={`${fieldClass} sm:col-span-2`}>Description
+            <textarea className={inputClass} value={form.description} onChange={(event) => patchForm({ description: event.target.value })} maxLength={500} rows={2} />
           </label>
           <label className={fieldClass}>Url *
             <input className={inputClass} value={form.url} onChange={(event) => patchForm({ url: event.target.value })} required maxLength={255} placeholder="/admin/example" />
